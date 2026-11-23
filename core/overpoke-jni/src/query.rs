@@ -143,10 +143,29 @@ mod tests {
 
 /// Read a Pokémon detail page from OCR lines (`l t r b<TAB>text`). Returns JSON or "null".
 pub fn scan_detail(ocr: &str) -> String {
-    use overpoke_core::detail;
+    scan_screen(ocr, None)
+}
+
+/// Pixels of the frame the OCR came from, for reading appraisal bars.
+pub struct Pixels<'a> {
+    pub buf: &'a [u8],
+    pub width: usize,
+    pub height: usize,
+    pub stride: usize,
+    pub pixel_stride: usize,
+}
+
+/// Detail page, optionally with the appraisal panel open (then IVs are exact).
+pub fn scan_screen(ocr: &str, px: Option<Pixels>) -> String {
+    use overpoke_core::{appraisal, detail};
     let Some(g) = gd() else { return "null".into() };
     let lines = detail::parse_lines(ocr);
-    let Some(s) = detail::resolve(g, &lines) else { return "null".into() };
+    let caught = appraisal::read_caught(&lines);
+    let bars = px.and_then(|p| appraisal::read_bars(p.buf, p.width, p.height, p.stride, p.pixel_stride, &lines));
+    let hint = caught.as_ref().map(|c| c.species.as_str());
+    // Bars are exact by design; if OCR/pixels disagree with CP/HP, fall back to no bars.
+    let s = detail::resolve_with(g, &lines, bars, hint).or_else(|| detail::resolve_with(g, &lines, None, hint));
+    let Some(s) = s else { return "null".into() };
     let p = &s.page;
     let nickname = p.name.clone().filter(|n| is_real_nickname(n, &s.species.name));
     let mut c = s.candidates.clone();
@@ -173,6 +192,9 @@ pub fn scan_detail(ocr: &str) -> String {
         "minPercent": pct.iter().copied().fold(f32::MAX, f32::min),
         "maxPercent": pct.iter().copied().fold(f32::MIN, f32::max),
         "pvp": pvp,
+        "appraisal": bars.map(|b| json!(b)),
+        "caughtDate": caught.as_ref().map(|c| c.date.clone()),
+        "caughtPlace": caught.as_ref().and_then(|c| c.place.clone()),
     })
     .to_string()
 }

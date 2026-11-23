@@ -78,3 +78,14 @@ fn gengar_with_mega_tag() {
     // Nickname says ⑮⑭⑪.
     assert!(s.candidates.iter().any(|c| c.iv == Ivs { atk: 15, def: 14, sta: 11 }), "{:?}", s.candidates);
 }
+
+/// Real appraisal bars (cropped screenshot): lucky Machamp ⑮⑬⑭.
+#[test]
+fn appraisal_bars_machamp() {
+    use overpoke_core::appraisal::read_bars;
+    let dir = env!("CARGO_MANIFEST_DIR");
+    let img = image::open(format!("{dir}/tests/fixtures/appraisal_bars_203359.png")).unwrap().to_rgba8();
+    let (w, h) = img.dimensions();
+    let l = lines("appraisal_203359");
+    assert_eq!(read_bars(img.as_raw(), w as usize, h as usize, w as usize * 4, 4, &l), Some([15, 13, 14]));
+}

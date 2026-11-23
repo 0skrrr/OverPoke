@@ -27,6 +27,8 @@ object NativeCore {
     @JvmStatic external fun dataSource(): String
     /** OCR lines (`l t r b<TAB>text`, normalised) of a detail page → JSON scan result or "null". */
     @JvmStatic external fun scanDetail(ocr: String): String
+    /** Detail page plus appraisal bars when visible; `buffer` is the RGBA frame the OCR came from. */
+    @JvmStatic external fun scanScreen(ocr: String, buffer: ByteBuffer, width: Int, height: Int, rowStride: Int, pixelStride: Int): String
 
     /** Screen labels; the index matches [FrameResult.label]. */
     val screenLabels: List<String> by lazy { labels().split('\n') }

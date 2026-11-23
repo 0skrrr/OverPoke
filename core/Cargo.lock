@@ -208,6 +208,9 @@ dependencies = [
 [[package]]
 name = "overpoke-core"
 version = "0.1.0"
+dependencies = [
+ "image",
+]
 
 [[package]]
 name = "overpoke-jni"

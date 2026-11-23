@@ -28,7 +28,8 @@ class DebugScanActivity : Activity() {
                 val scaled = android.graphics.Bitmap.createScaledBitmap(bmp, bmp.width * 2 / 3, bmp.height * 2 / 3, true)
                 val t0 = System.nanoTime()
                 val lines = ocr.read(scaled)
-                val json = NativeCore.scanDetail(lines)
+                val px = java.nio.ByteBuffer.allocateDirect(scaled.byteCount).also { scaled.copyPixelsToBuffer(it) }
+                val json = NativeCore.scanScreen(lines, px, scaled.width, scaled.height, scaled.rowBytes, 4)
                 val ms = (System.nanoTime() - t0) / 1_000_000
                 val summary = if (json == "null") "UNREADABLE" else PokemonStore.save(this, JSONObject(json))
                 Log.i("OverPokeScan", "${f.name}: $summary  (${ms} ms)")

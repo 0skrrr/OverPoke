@@ -190,10 +190,17 @@ pub struct Scan {
     pub moves: Vec<String>,
 }
 
-fn candidate_species(gd: &'static GameData, page: &DetailPage) -> Vec<&'static Species> {
+fn candidate_species(gd: &'static GameData, page: &DetailPage, species_hint: Option<&str>) -> Vec<&'static Species> {
     let mut out: Vec<&Species> = Vec::new();
-    if let Some(n) = &page.name {
-        out = gd.species_by_name(n);
+    // The appraisal caption ("This Machamp was caught…") names the real species even when
+    // the Pokémon has a nickname.
+    if let Some(h) = species_hint {
+        out = gd.species_by_name(h);
+    }
+    if out.is_empty() {
+        if let Some(n) = &page.name {
+            out = gd.species_by_name(n);
+        }
     }
     if out.is_empty() {
         if let Some(c) = &page.candy {
@@ -242,9 +249,16 @@ fn candidate_species(gd: &'static GameData, page: &DetailPage) -> Vec<&'static S
 
 /// Resolve species and IVs. Returns `None` if the page doesn't contain enough to identify them.
 pub fn resolve(gd: &'static GameData, lines: &[Line]) -> Option<Scan> {
+    resolve_with(gd, lines, None, None)
+}
+
+/// Like [`resolve`], with exact IVs from the appraisal bars and/or a species name from the
+/// appraisal caption.
+pub fn resolve_with(gd: &'static GameData, lines: &[Line], ivs: Option<[u8; 3]>, species_hint: Option<&str>) -> Option<Scan> {
     let page = read_page(lines);
     let cp = page.cp?;
-    let species = candidate_species(gd, &page);
+    let species = candidate_species(gd, &page, species_hint);
+    let exact = |i: usize| ivs.map(|v| (v[i], v[i]));
     // (factor, shadow, purified) — lucky halves the cost.
     let factors: Vec<(f32, bool, bool)> = if page.lucky {
         vec![(0.5, false, false)]
@@ -265,7 +279,9 @@ pub fn resolve(gd: &'static GameData, lines: &[Line]) -> Option<Scan> {
                 hp: page.hp_max,
                 level_range,
                 iv_floor: if page.lucky { 12 } else { 0 },
-                ..Default::default()
+                atk_range: exact(0),
+                def_range: exact(1),
+                sta_range: exact(2),
             };
             let candidates = ivcalc::solve(s.base, &input);
             if !candidates.is_empty() {

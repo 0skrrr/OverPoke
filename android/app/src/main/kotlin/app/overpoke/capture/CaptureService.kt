@@ -136,8 +136,8 @@ class CaptureService : Service() {
             }
 
             val label = res.labelName
-            if (label == DETAIL) {
-                if (lastLabel != DETAIL || res.changed) {
+            if (label == DETAIL || label == APPRAISAL) {
+                if ((lastLabel != DETAIL && lastLabel != APPRAISAL) || res.changed) {
                     if (detailPendingSince == 0L) detailPendingSince = now
                 }
                 // Scan once the page has stopped moving (or after a short wait if the sprite
@@ -150,7 +150,7 @@ class CaptureService : Service() {
 
             if (label != lastLabel) {
                 lastLabel = label
-                if (label != DETAIL) main.post { bubble?.text = "● $label" }
+                if (label != DETAIL && label != APPRAISAL) main.post { bubble?.text = "● $label" }
             }
         }
     }
@@ -169,7 +169,8 @@ class CaptureService : Service() {
         main.post { bubble?.text = "● reading…" }
         val bmp = toBitmap(image)
         val summary = try {
-            val json = NativeCore.scanDetail(ocr.read(bmp))
+            val plane = image.planes[0]
+            val json = NativeCore.scanScreen(ocr.read(bmp), plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride)
             if (json == "null") "● couldn't read this Pokémon"
             else "● " + PokemonStore.save(this, org.json.JSONObject(json)) + "  ✓ saved"
         } catch (e: Exception) {
@@ -259,6 +260,7 @@ class CaptureService : Service() {
         private const val IDLE_INTERVAL_MS = 2000L
         private const val UNKNOWN_SAVE_GAP_MS = 5000L
         private const val DETAIL = "pokemon_detail"
+        private const val APPRAISAL = "appraisal"
         private const val DETAIL_SETTLE_MS = 1200L
 
         fun start(ctx: Context, resultCode: Int, data: Intent) {

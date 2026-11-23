@@ -143,3 +143,30 @@ pub extern "system" fn Java_app_overpoke_core_NativeCore_scanDetail(mut env: JNI
     let ocr = arg(&mut env, &ocr);
     ret(&env, query::scan_detail(&ocr))
 }
+
+/// Detail page (+ appraisal bars when visible). `buffer` is the frame the OCR came from.
+#[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_scanScreen(
+    mut env: JNIEnv,
+    _c: JClass,
+    ocr: JString,
+    buffer: JByteBuffer,
+    width: jint,
+    height: jint,
+    row_stride: jint,
+    pixel_stride: jint,
+) -> jstring {
+    let ocr = arg(&mut env, &ocr);
+    let px = match (env.get_direct_buffer_address(&buffer), env.get_direct_buffer_capacity(&buffer)) {
+        // SAFETY: live direct ByteBuffer owned by the caller for the duration of this call.
+        (Ok(ptr), Ok(cap)) if !ptr.is_null() => Some(query::Pixels {
+            buf: unsafe { std::slice::from_raw_parts(ptr, cap) },
+            width: width as usize,
+            height: height as usize,
+            stride: row_stride as usize,
+            pixel_stride: pixel_stride as usize,
+        }),
+        _ => None,
+    };
+    ret(&env, query::scan_screen(&ocr, px))
+}

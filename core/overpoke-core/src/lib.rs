@@ -1,6 +1,7 @@
 //! OverPoke core: everything that runs per frame or is pure game logic.
 //! No Android dependencies, so it is fully testable on the desktop.
 
+pub mod appraisal;
 pub mod classify;
 pub mod damage;
 pub mod detail;
