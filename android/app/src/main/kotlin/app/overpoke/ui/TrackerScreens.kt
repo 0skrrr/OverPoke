@@ -1,0 +1,187 @@
+package app.overpoke.ui
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import app.overpoke.MainActivity
+import app.overpoke.capture.CaptureService
+import app.overpoke.capture.Prefs
+import app.overpoke.capture.UnknownFrames
+import androidx.compose.material3.Switch
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import app.overpoke.core.NativeCore
+import app.overpoke.data.Db
+
+private data class OwnedRow(
+    val species: String, val nickname: String?, val cp: Int, val iv: String?, val percent: Int?,
+    val exact: Boolean, val level: Double?, val lucky: Boolean, val tags: String?,
+    val options: Int, val minPct: Int?, val maxPct: Int?,
+)
+
+@Composable
+fun CollectionScreen(modifier: Modifier) {
+    val ctx = LocalContext.current
+    val names = remember { Dex.all.associate { it.id to it.name } }
+    val rows = remember {
+        Db.get(ctx).readableDatabase.rawQuery(
+            """SELECT p.species_id, p.nickname, p.cp, p.iv_atk, p.iv_def, p.iv_sta, p.iv_exact, p.level, p.lucky,
+                      (SELECT group_concat(tag, ' · ') FROM pokemon_tag t WHERE t.pokemon_id = p.id),
+                      p.iv_candidates, p.iv_min_pct, p.iv_max_pct
+               FROM pokemon p WHERE p.gone_at IS NULL ORDER BY p.last_seen DESC""",
+            null,
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    val hasIv = !c.isNull(3)
+                    add(
+                        OwnedRow(
+                            names[c.getString(0)] ?: c.getString(0), c.getString(1), c.getInt(2),
+                            if (hasIv) "${c.getInt(3)}/${c.getInt(4)}/${c.getInt(5)}" else null,
+                            if (hasIv) ((c.getInt(3) + c.getInt(4) + c.getInt(5)) * 100 / 45) else null,
+                            c.getInt(6) == 1, if (c.isNull(7)) null else c.getDouble(7), c.getInt(8) == 1, c.getString(9),
+                            c.getInt(10), if (c.isNull(11)) null else Math.round(c.getDouble(11)).toInt(),
+                            if (c.isNull(12)) null else Math.round(c.getDouble(12)).toInt(),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+    if (rows.isEmpty()) {
+        Empty(modifier, "No Pokémon saved yet", "Start Capture and open Pokémon GO. Every Pokémon whose details you open is saved here automatically.")
+        return
+    }
+    LazyColumn(modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        item { Text("${rows.size} Pokémon saved", Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.labelLarge) }
+        items(rows) { r ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text((r.nickname ?: r.species) + if (r.lucky) "  ✦lucky" else "", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        r.species + (r.level?.takeIf { r.exact }?.let { " · L$it" } ?: "") + (r.tags?.let { " · $it" } ?: ""),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("CP ${r.cp}", fontWeight = FontWeight.SemiBold)
+                    val ivText = when {
+                        r.exact && r.iv != null -> "${r.iv}  ${r.percent}%"
+                        r.minPct != null -> "${r.minPct}–${r.maxPct}% · ${r.options} options"
+                        else -> null
+                    }
+                    ivText?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+            HorizontalDivider()
+        }
+    }
+}
+
+@Composable
+fun TrainerScreen(modifier: Modifier) {
+    val ctx = LocalContext.current
+    val counts = remember { Db.get(ctx).counts() }
+    val names = mapOf(
+        "friend" to "Friends", "gift" to "Gifts", "research_task" to "Research tasks", "item_count" to "Item snapshots",
+        "egg" to "Eggs", "medal" to "Medals", "gym_badge" to "Gym badges", "route" to "Routes", "battle" to "Battles",
+        "raid" to "Raids", "sticker" to "Stickers", "postcard" to "Postcards", "pokemon" to "Pokémon",
+    )
+    Column(modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState())) {
+        Text("Saved on this phone", style = MaterialTheme.typography.headlineSmall)
+        Text(
+            "Everything here comes from your own screen and never leaves the phone.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Spacer(Modifier.padding(6.dp))
+        counts.forEach { (t, n) ->
+            KV(names[t] ?: t, n.toString())
+            HorizontalDivider(Modifier.padding(vertical = 6.dp))
+        }
+        Text(
+            "Trackers fill in as OverPoke learns to read each screen (screen reading for details comes next).",
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+@Composable
+fun CaptureScreen(modifier: Modifier) {
+    val ctx = LocalContext.current
+    val activity = ctx as ComponentActivity
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val data = r.data
+        if (r.resultCode == Activity.RESULT_OK && data != null) {
+            CaptureService.start(ctx, r.resultCode, data)
+            activity.moveTaskToBack(true)
+        }
+    }
+    Column(modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Screen reading", style = MaterialTheme.typography.headlineSmall)
+        Text("When Android asks what to share, choose “A single app” → Pokémon GO. OverPoke then only ever sees the game.")
+        Button(onClick = {
+            if (!Settings.canDrawOverlays(ctx)) {
+                ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")))
+            } else launcher.launch(MainActivity.captureIntent(activity))
+        }, Modifier.fillMaxWidth()) { Text(if (Settings.canDrawOverlays(ctx)) "Start OverPoke" else "Allow overlay first") }
+        OutlinedButton(onClick = { MainActivity.stopCapture(activity) }, Modifier.fillMaxWidth()) { Text("Stop") }
+
+        Section("Learning mode") {
+            var on by remember { mutableStateOf(Prefs.saveUnknown(ctx)) }
+            var n by remember { mutableStateOf(UnknownFrames.count(ctx)) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Save screens OverPoke doesn't recognise yet", Modifier.weight(1f))
+                Switch(on, { on = it; Prefs.setSaveUnknown(ctx, it) })
+            }
+            Text("$n saved on this phone (used only to teach OverPoke new screens).", style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = { UnknownFrames.clear(ctx); n = 0 }) { Text("Clear saved screens") }
+        }
+
+        Section("Play-safe guarantees") {
+            listOf(
+                "Never taps, swipes or types in the game. You do every action.",
+                "No internet permission: nothing can leave this phone.",
+                "No accessibility service, no root, no location changes.",
+                "Reads only the screen you choose to share, processed on the phone.",
+            ).forEach { Text("✓ $it", style = MaterialTheme.typography.bodyMedium) }
+        }
+        Text("Game data: ${remember { NativeCore.dataSource() }}", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun Empty(modifier: Modifier, title: String, body: String) {
+    Column(modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center) {
+        Text(title, style = MaterialTheme.typography.titleLarge)
+        Spacer(Modifier.padding(4.dp))
+        Text(body, style = MaterialTheme.typography.bodyMedium)
+    }
+}

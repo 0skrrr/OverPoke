@@ -1,0 +1,187 @@
+package app.overpoke.data
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+
+/**
+ * The local OverPoke database. Everything the trackers learn from the screen lands here, and
+ * the viewer reads it back. It lives only on this phone: the app has no network permission, and
+ * there is no export or sync of friends' data (docs/tos-compliance.md).
+ *
+ * Uses Android's built-in SQLite (no extra library, no APK cost).
+ *
+ * Conventions: timestamps are epoch milliseconds; `first_seen` / `last_seen` record when OverPoke
+ * saw something; `gone_at` marks things that disappeared in a complete sweep (soft delete, undoable).
+ */
+class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db", null, VERSION) {
+
+    override fun onConfigure(db: SQLiteDatabase) {
+        db.setForeignKeyConstraintsEnabled(true)
+        db.enableWriteAheadLogging()
+    }
+
+    override fun onCreate(db: SQLiteDatabase) {
+        exec(db, SCHEMA_V1)
+        onUpgrade(db, 1, VERSION)
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // Step-by-step migrations. Never drop user data.
+        if (oldVersion < 2) exec(db, MIGRATION_2)
+        if (oldVersion < 3) exec(db, MIGRATION_3)
+    }
+
+    private fun exec(db: SQLiteDatabase, sql: String) =
+        sql.split(";").map { it.trim() }.filter { it.isNotEmpty() }.forEach(db::execSQL)
+
+    /** Row counts per tracker table, for the overview screen. */
+    fun counts(): Map<String, Long> = readableDatabase.let { db ->
+        TRACKED_TABLES.associateWith { t ->
+            db.rawQuery("SELECT COUNT(*) FROM $t" + if (t in SOFT_DELETE) " WHERE gone_at IS NULL" else "", null)
+                .use { c -> if (c.moveToFirst()) c.getLong(0) else 0L }
+        }
+    }
+
+    companion object {
+        private const val VERSION = 3
+
+        /** v2: detail-page scans — fingerprint (weight/height) and IV ambiguity. */
+        private val MIGRATION_2 = """
+            ALTER TABLE pokemon ADD COLUMN weight TEXT;
+            ALTER TABLE pokemon ADD COLUMN height TEXT;
+            ALTER TABLE pokemon ADD COLUMN iv_candidates INTEGER;
+            CREATE INDEX pokemon_fingerprint ON pokemon(species_id, weight, height)
+        """.trimIndent()
+
+        /** v3: IV percentage range while the exact IVs are still ambiguous. */
+        private val MIGRATION_3 = """
+            ALTER TABLE pokemon ADD COLUMN iv_min_pct REAL;
+            ALTER TABLE pokemon ADD COLUMN iv_max_pct REAL
+        """.trimIndent()
+
+        @Volatile private var instance: Db? = null
+        fun get(ctx: Context): Db = instance ?: synchronized(this) {
+            instance ?: Db(ctx.applicationContext).also { instance = it }
+        }
+
+        val TRACKED_TABLES = listOf(
+            "pokemon", "friend", "gift", "research_task", "item_count", "egg",
+            "medal", "gym_badge", "route", "battle", "raid", "sticker", "postcard",
+        )
+        private val SOFT_DELETE = setOf("pokemon", "friend", "research_task", "egg")
+
+        private val SCHEMA_V1 = """
+            -- Pokémon you own (or owned). `oid` is the OverPoke ID from the nickname (0..32767).
+            CREATE TABLE pokemon (
+                id INTEGER PRIMARY KEY,
+                oid INTEGER UNIQUE,
+                species_id TEXT NOT NULL,
+                nickname TEXT,
+                cp INTEGER, hp INTEGER,
+                level REAL,
+                iv_atk INTEGER, iv_def INTEGER, iv_sta INTEGER,
+                iv_exact INTEGER NOT NULL DEFAULT 0,
+                purpose TEXT,
+                shiny INTEGER NOT NULL DEFAULT 0, lucky INTEGER NOT NULL DEFAULT 0,
+                shadow INTEGER NOT NULL DEFAULT 0, purified INTEGER NOT NULL DEFAULT 0,
+                favorite INTEGER NOT NULL DEFAULT 0, costume INTEGER NOT NULL DEFAULT 0,
+                background TEXT, size TEXT, gender TEXT,
+                fast_move TEXT, charged_move1 TEXT, charged_move2 TEXT,
+                caught_at TEXT, caught_place TEXT,
+                first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, gone_at INTEGER
+            );
+            CREATE INDEX pokemon_species ON pokemon(species_id);
+            CREATE TABLE pokemon_tag (
+                pokemon_id INTEGER NOT NULL REFERENCES pokemon(id) ON DELETE CASCADE,
+                tag TEXT NOT NULL,
+                PRIMARY KEY (pokemon_id, tag)
+            );
+            -- Every observed change (power-up, evolution, rename…), for history views.
+            CREATE TABLE pokemon_event (
+                id INTEGER PRIMARY KEY,
+                pokemon_id INTEGER NOT NULL REFERENCES pokemon(id) ON DELETE CASCADE,
+                at INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT
+            );
+
+            CREATE TABLE friend (
+                id INTEGER PRIMARY KEY,
+                trainer_name TEXT NOT NULL UNIQUE,
+                nickname TEXT,
+                level INTEGER, team TEXT,
+                friendship INTEGER,
+                lucky INTEGER NOT NULL DEFAULT 0,
+                friends_since TEXT, friends_since_exact INTEGER NOT NULL DEFAULT 0,
+                last_gift_received INTEGER, last_gift_sent INTEGER,
+                groups TEXT, note TEXT,
+                first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, gone_at INTEGER
+            );
+            CREATE TABLE gift (
+                id INTEGER PRIMARY KEY,
+                friend_id INTEGER REFERENCES friend(id) ON DELETE SET NULL,
+                direction TEXT NOT NULL CHECK (direction IN ('received','sent')),
+                at INTEGER NOT NULL,
+                stop_name TEXT, place TEXT, sticker TEXT,
+                contents TEXT, pinned INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE research_task (
+                id INTEGER PRIMARY KEY,
+                source TEXT NOT NULL, story TEXT, step TEXT,
+                text TEXT NOT NULL, progress INTEGER, goal INTEGER, reward TEXT,
+                ends_at INTEGER, completed_at INTEGER,
+                first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, gone_at INTEGER
+            );
+
+            -- Item bag snapshots: one row per item per sweep.
+            CREATE TABLE item_count (
+                at INTEGER NOT NULL, item TEXT NOT NULL, count INTEGER NOT NULL,
+                PRIMARY KEY (at, item)
+            );
+
+            CREATE TABLE egg (
+                id INTEGER PRIMARY KEY,
+                km INTEGER NOT NULL, walked REAL,
+                received_place TEXT, received_date TEXT,
+                friend_id INTEGER REFERENCES friend(id) ON DELETE SET NULL,
+                incubator TEXT, hatched_pokemon_id INTEGER REFERENCES pokemon(id) ON DELETE SET NULL,
+                first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, gone_at INTEGER
+            );
+
+            CREATE TABLE medal (
+                name TEXT PRIMARY KEY, tier INTEGER, progress INTEGER, goal INTEGER, last_seen INTEGER NOT NULL
+            );
+            CREATE TABLE medal_snapshot (
+                name TEXT NOT NULL, at INTEGER NOT NULL, progress INTEGER NOT NULL, PRIMARY KEY (name, at)
+            );
+            CREATE TABLE gym_badge (
+                name TEXT PRIMARY KEY, tier INTEGER, progress INTEGER, last_visit INTEGER, last_seen INTEGER NOT NULL
+            );
+            CREATE TABLE route (
+                id INTEGER PRIMARY KEY, name TEXT NOT NULL, creator TEXT, distance_km REAL,
+                times_completed INTEGER NOT NULL DEFAULT 0, last_completed INTEGER, badge_tier INTEGER
+            );
+
+            CREATE TABLE battle (
+                id INTEGER PRIMARY KEY, at INTEGER NOT NULL,
+                kind TEXT NOT NULL, league TEXT, opponent TEXT,
+                my_team TEXT, their_team TEXT, result TEXT, rating INTEGER
+            );
+            CREATE TABLE raid (
+                id INTEGER PRIMARY KEY, at INTEGER NOT NULL,
+                boss_species TEXT, tier TEXT, gym TEXT, remote INTEGER,
+                result TEXT, caught INTEGER, shiny INTEGER, pokemon_id INTEGER REFERENCES pokemon(id) ON DELETE SET NULL,
+                inviter_friend_id INTEGER REFERENCES friend(id) ON DELETE SET NULL
+            );
+
+            CREATE TABLE sticker (name TEXT PRIMARY KEY, count INTEGER NOT NULL, last_seen INTEGER NOT NULL);
+            CREATE TABLE postcard (
+                id INTEGER PRIMARY KEY, stop_name TEXT NOT NULL, place TEXT, sender TEXT,
+                month TEXT, first_seen INTEGER NOT NULL
+            );
+
+            -- Raw checksums seen on screen (storage 664/775, bag 1551/1600, tag counts…).
+            CREATE TABLE counter (key TEXT PRIMARY KEY, value INTEGER NOT NULL, max INTEGER, at INTEGER NOT NULL)
+        """.trimIndent()
+    }
+}

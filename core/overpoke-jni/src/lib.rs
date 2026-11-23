@@ -1,0 +1,145 @@
+//! JNI bridge for the Android app. Kept tiny: no allocations on the per-frame path.
+//!
+//! Kotlin side: `app.overpoke.core.NativeCore`.
+
+mod query;
+
+use std::sync::{Mutex, OnceLock};
+
+use jni::objects::{JByteBuffer, JClass, JString};
+use jni::sys::{jint, jlong, jstring};
+use jni::JNIEnv;
+use overpoke_core::classify::Classifier;
+use overpoke_core::thumb::{self, Thumb};
+
+static TEMPLATES: &[u8] = include_bytes!("../../overpoke-core/assets/templates.bin");
+
+/// Frames further than this from every template are "unknown" (other apps, animations).
+const MAX_CLASS_DISTANCE: u32 = 40;
+/// Thumbnails closer than this to the previous frame count as "unchanged".
+const CHANGE_THRESHOLD: u32 = 2;
+
+fn classifier() -> &'static Classifier {
+    static C: OnceLock<Classifier> = OnceLock::new();
+    C.get_or_init(|| Classifier::from_bytes(TEMPLATES).unwrap_or_else(|| Classifier::new(vec![], vec![])))
+}
+
+static LAST: Mutex<Option<Thumb>> = Mutex::new(None);
+/// Thumbnails of unknown screens already saved for training, to avoid saving near-duplicates.
+static SAVED_UNKNOWN: Mutex<Vec<Thumb>> = Mutex::new(Vec::new());
+/// Unknown screens closer than this to an already-saved one are skipped.
+const SAVE_DEDUPE_DISTANCE: u32 = 6;
+
+/// Analyse one frame.
+///
+/// Returns a packed `long`:
+/// - bits 0..32  : distance to the nearest template
+/// - bits 32..48 : index of the nearest screen label (0xFFFF if there are no templates)
+/// - bit  48     : 1 if the frame changed since the previous call
+/// - bit  49     : 1 if the nearest label is close enough to be trusted ("known screen")
+/// - returns -1 if the buffer is invalid.
+#[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_analyzeFrame(
+    env: JNIEnv,
+    _class: JClass,
+    buffer: JByteBuffer,
+    width: jint,
+    height: jint,
+    row_stride: jint,
+    pixel_stride: jint,
+) -> jlong {
+    let (Ok(ptr), Ok(cap)) = (env.get_direct_buffer_address(&buffer), env.get_direct_buffer_capacity(&buffer)) else {
+        return -1;
+    };
+    // SAFETY: the buffer is a live direct ByteBuffer owned by the caller for the duration of
+    // this call (ImageReader plane), and `cap` is its capacity.
+    let data = unsafe { std::slice::from_raw_parts(ptr, cap) };
+    let Some(t) = thumb::thumbnail(data, width as usize, height as usize, row_stride as usize, pixel_stride as usize)
+    else {
+        return -1;
+    };
+
+    let changed = {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = last.as_ref().is_none_or(|p| thumb::distance(p, &t) > CHANGE_THRESHOLD);
+        *last = Some(t);
+        changed
+    };
+
+    let p = classifier().classify(&t, u32::MAX);
+    let label = p.label.unwrap_or(0xFFFF) as i64;
+    let known = p.label.is_some() && p.distance <= MAX_CLASS_DISTANCE;
+    (p.distance as i64) | (label << 32) | ((changed as i64) << 48) | ((known as i64) << 49)
+}
+
+/// Newline-separated label names; index matches `analyzeFrame` label bits.
+#[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_labels(env: JNIEnv, _class: JClass) -> jstring {
+    let s = classifier().labels.join("\n");
+    env.new_string(s).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+// ---------------------------------------------------------------- viewer queries (JSON)
+
+fn ret(env: &JNIEnv, s: String) -> jstring {
+    env.new_string(s).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+fn arg(env: &mut JNIEnv, s: &JString) -> String {
+    env.get_string(s).map(String::from).unwrap_or_default()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_speciesIndex(env: JNIEnv, _c: JClass) -> jstring {
+    ret(&env, query::species_index())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_speciesDetail(mut env: JNIEnv, _c: JClass, id: JString) -> jstring {
+    let id = arg(&mut env, &id);
+    ret(&env, query::species_detail(&id))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_ivSolve(
+    mut env: JNIEnv,
+    _c: JClass,
+    id: JString,
+    cp: jint,
+    hp: jint,
+    stardust: jint,
+    iv_floor: jint,
+    kind: jint,
+) -> jstring {
+    let id = arg(&mut env, &id);
+    ret(&env, query::iv_solve(&id, cp.max(0) as u32, hp.max(0) as u32, stardust.max(0) as u32, iv_floor.clamp(0, 15) as u8, kind.clamp(0, 3) as u8))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_typeChart(env: JNIEnv, _c: JClass) -> jstring {
+    ret(&env, query::type_chart())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_dataSource(env: JNIEnv, _c: JClass) -> jstring {
+    ret(&env, query::data_source())
+}
+
+/// Called for a stable unknown frame: returns true (and remembers it) if it is not a near-duplicate
+/// of an unknown screen saved earlier this session.
+#[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_claimUnknownSave(_env: JNIEnv, _c: JClass) -> jni::sys::jboolean {
+    let Some(t) = *LAST.lock().unwrap_or_else(|e| e.into_inner()) else { return 0 };
+    let mut saved = SAVED_UNKNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if saved.iter().any(|s| thumb::distance(s, &t) < SAVE_DEDUPE_DISTANCE) {
+        return 0;
+    }
+    saved.push(t);
+    1
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_scanDetail(mut env: JNIEnv, _c: JClass, ocr: JString) -> jstring {
+    let ocr = arg(&mut env, &ocr);
+    ret(&env, query::scan_detail(&ocr))
+}

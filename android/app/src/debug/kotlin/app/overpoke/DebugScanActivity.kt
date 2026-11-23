@@ -1,0 +1,42 @@
+package app.overpoke
+
+import android.app.Activity
+import android.graphics.BitmapFactory
+import android.os.Bundle
+import android.util.Log
+import app.overpoke.capture.Ocr
+import app.overpoke.core.NativeCore
+import app.overpoke.data.PokemonStore
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * Debug-only: run the full scan pipeline (ML Kit OCR → Rust parser → database) on screenshots in
+ * the app's private files dir (copy them in with run-as), e.g.
+ *   adb shell am start -n app.overpoke/.DebugScanActivity --es dir scans
+ * Results are logged under the tag "OverPokeScan".
+ */
+class DebugScanActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val dir = File(filesDir, intent.getStringExtra("dir") ?: "scans")
+        Thread {
+            val ocr = Ocr()
+            dir.listFiles()?.sortedBy { it.name }?.forEach { f ->
+                val bmp = BitmapFactory.decodeFile(f.path) ?: return@forEach
+                // Match the capture service: frames arrive at 2/3 resolution.
+                val scaled = android.graphics.Bitmap.createScaledBitmap(bmp, bmp.width * 2 / 3, bmp.height * 2 / 3, true)
+                val t0 = System.nanoTime()
+                val lines = ocr.read(scaled)
+                val json = NativeCore.scanDetail(lines)
+                val ms = (System.nanoTime() - t0) / 1_000_000
+                val summary = if (json == "null") "UNREADABLE" else PokemonStore.save(this, JSONObject(json))
+                Log.i("OverPokeScan", "${f.name}: $summary  (${ms} ms)")
+                Log.d("OverPokeScan", "OCR ${f.name}:\n$lines")
+            }
+            ocr.close()
+            Log.i("OverPokeScan", "DONE")
+            runOnUiThread { finish() }
+        }.start()
+    }
+}

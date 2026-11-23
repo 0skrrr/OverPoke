@@ -1,0 +1,53 @@
+package app.overpoke.core
+
+import java.nio.ByteBuffer
+
+/** Bridge to the Rust core (`core/overpoke-jni`). */
+object NativeCore {
+    init {
+        System.loadLibrary("overpoke")
+    }
+
+    /** Packed result, decode with [FrameResult.of]. Returns -1 for an invalid buffer. */
+    @JvmStatic
+    external fun analyzeFrame(buffer: ByteBuffer, width: Int, height: Int, rowStride: Int, pixelStride: Int): Long
+
+    @JvmStatic
+    private external fun labels(): String
+
+    /** For a stable unknown frame: true if it should be saved for training (not a near-duplicate). */
+    @JvmStatic external fun claimUnknownSave(): Boolean
+
+    // ---- viewer queries (JSON strings, see core/overpoke-jni/src/query.rs)
+    @JvmStatic external fun speciesIndex(): String
+    @JvmStatic external fun speciesDetail(id: String): String
+    /** kind: 0 normal, 1 lucky, 2 shadow, 3 purified. 0 for unknown numbers. */
+    @JvmStatic external fun ivSolve(id: String, cp: Int, hp: Int, stardust: Int, ivFloor: Int, kind: Int): String
+    @JvmStatic external fun typeChart(): String
+    @JvmStatic external fun dataSource(): String
+    /** OCR lines (`l t r b<TAB>text`, normalised) of a detail page → JSON scan result or "null". */
+    @JvmStatic external fun scanDetail(ocr: String): String
+
+    /** Screen labels; the index matches [FrameResult.label]. */
+    val screenLabels: List<String> by lazy { labels().split('\n') }
+}
+
+/** Decoded result of [NativeCore.analyzeFrame]. */
+@JvmInline
+value class FrameResult(private val packed: Long) {
+    val valid get() = packed >= 0
+    val distance get() = (packed and 0xFFFF_FFFFL).toInt()
+    private val nearestIdx: Int? get() = ((packed ushr 32) and 0xFFFF).toInt().takeIf { it != 0xFFFF }
+    val changed get() = (packed ushr 48) and 1L == 1L
+    /** The nearest screen is close enough to trust. */
+    val known get() = (packed ushr 49) and 1L == 1L
+    val label: Int? get() = nearestIdx.takeIf { known }
+
+    /** Closest screen label even when not trusted (used to name saved unknown frames). */
+    val nearestName: String get() = nearestIdx?.let { NativeCore.screenLabels.getOrNull(it) } ?: "none"
+    val labelName: String get() = if (known) nearestName else "unknown"
+
+    companion object {
+        fun of(packed: Long) = FrameResult(packed)
+    }
+}

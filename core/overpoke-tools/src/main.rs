@@ -1,0 +1,78 @@
+//! Developer tools.
+//!
+//! ```text
+//! overpoke-tools build <labels.tsv> <image_dir> <out.bin>   build classifier templates
+//! overpoke-tools eval  <labels.tsv> <image_dir>             leave-one-out accuracy
+//! overpoke-tools import <pvpoke.json> <pokeminers.json> <out.bin>  build game data
+//! ```
+//! `labels.tsv`: one `filename<TAB>label` per line. Lines starting with `#` are ignored.
+
+mod import;
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::process::ExitCode;
+
+use overpoke_core::classify::Classifier;
+use overpoke_core::thumb::{self, Thumb};
+
+fn load(labels_path: &str, dir: &str) -> Result<Classifier, String> {
+    let text = std::fs::read_to_string(labels_path).map_err(|e| format!("{labels_path}: {e}"))?;
+    let mut label_ids: BTreeMap<String, u16> = BTreeMap::new();
+    let mut rows = Vec::new();
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let (file, label) = line.split_once('\t').ok_or_else(|| format!("bad line: {line}"))?;
+        rows.push((file.to_string(), label.trim().to_string()));
+        let n = label_ids.len() as u16;
+        label_ids.entry(label.trim().to_string()).or_insert(n);
+    }
+    let mut labels = vec![String::new(); label_ids.len()];
+    for (l, i) in &label_ids {
+        labels[*i as usize] = l.clone();
+    }
+    let mut templates: Vec<(u16, Thumb)> = Vec::new();
+    for (file, label) in rows {
+        let img = image::open(Path::new(dir).join(&file)).map_err(|e| format!("{file}: {e}"))?.to_rgba8();
+        let (w, h) = img.dimensions();
+        let t = thumb::thumbnail(img.as_raw(), w as usize, h as usize, w as usize * 4, 4)
+            .ok_or_else(|| format!("{file}: thumbnail failed"))?;
+        templates.push((label_ids[&label], t));
+    }
+    Ok(Classifier::new(labels, templates))
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().collect();
+    let res = match args.get(1).map(String::as_str) {
+        Some("build") if args.len() == 5 => load(&args[2], &args[3]).and_then(|c| {
+            std::fs::write(&args[4], c.to_bytes()).map_err(|e| e.to_string())?;
+            println!("{} templates, {} labels → {}", c.len(), c.labels.len(), args[4]);
+            Ok(())
+        }),
+        Some("eval") if args.len() == 4 => load(&args[2], &args[3]).map(|c| {
+            let mut ok = 0;
+            let mut worst_correct = 0;
+            for i in 0..c.len() {
+                let (truth, t) = c.template(i);
+                let p = c.classify_excluding(t, u32::MAX, i);
+                if p.label == Some(truth) {
+                    ok += 1;
+                    worst_correct = worst_correct.max(p.distance);
+                } else {
+                    let got = p.label.map(|l| c.labels[l as usize].as_str()).unwrap_or("-");
+                    println!("MISS #{i}: {} → {got} (d={})", c.labels[truth as usize], p.distance);
+                }
+            }
+            println!("leave-one-out: {ok}/{} correct; worst correct distance {worst_correct}", c.len());
+        }),
+        Some("import") if args.len() == 5 => import::run(&args[2], &args[3], &args[4]),
+        _ => Err("usage: overpoke-tools build <labels.tsv> <dir> <out.bin> | eval <labels.tsv> <dir> | import <pvpoke.json> <pokeminers.json> <out.bin>".into()),
+    };
+    match res {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}

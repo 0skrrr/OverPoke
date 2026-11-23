@@ -1,0 +1,198 @@
+//! Game-data queries for the viewer UI. Each returns a JSON string; these are called on
+//! user interaction only (never per frame), so JSON's convenience wins over speed here.
+
+use overpoke_core::gamedata::{tag, GameData, Move, Species};
+use overpoke_core::ivcalc::{self, Ivs, League, ScanInput, GREAT, MASTER, ULTRA};
+use overpoke_core::types;
+use serde_json::{json, Value};
+
+fn gd() -> Option<&'static GameData> {
+    overpoke_core::gamedata::embedded()
+}
+
+fn tag_names(t: u32) -> Vec<&'static str> {
+    tag::NAMES.iter().filter(|(_, b)| t & b != 0).map(|(n, _)| *n).collect()
+}
+
+fn type_names(t: [u8; 2]) -> Vec<&'static str> {
+    t.iter().filter(|x| **x != types::NONE).map(|x| types::name(*x)).collect()
+}
+
+fn move_json(m: &Move) -> Value {
+    json!({
+        "id": m.id, "name": m.name, "type": types::name(m.typ), "fast": m.is_fast,
+        "pvp": { "power": m.pvp_power, "energy": m.pvp_energy, "turns": m.pvp_turns,
+                 "buffChance": m.buff_chance, "buffSelf": m.buff_self, "buffOpp": m.buff_opp },
+        "pve": m.pve.map(|p| json!({ "power": p.power, "energy": p.energy_delta, "durationMs": p.duration_ms })),
+    })
+}
+
+const LEAGUES: [(&str, League); 3] = [("great", GREAT), ("ultra", ULTRA), ("master", MASTER)];
+
+fn rank1(s: &Species, league: League) -> Option<Value> {
+    let (iv, r) = ivcalc::pvp_best(s.base, league, 0)?;
+    Some(json!({ "iv": [iv.atk, iv.def, iv.sta], "level": ivcalc::level_of(r.level_idx), "cp": r.cp }))
+}
+
+pub fn species_index() -> String {
+    let Some(g) = gd() else { return "[]".into() };
+    let rows: Vec<Value> = g
+        .species
+        .iter()
+        .map(|s| json!([s.id, s.name, s.dex, type_names(s.types), s.base.atk, s.base.def, s.base.sta, tag_names(s.tags), s.released]))
+        .collect();
+    Value::Array(rows).to_string()
+}
+
+pub fn species_detail(id: &str) -> String {
+    let Some(g) = gd() else { return "null".into() };
+    let Some(s) = g.species(id) else { return "null".into() };
+    let weak: Vec<Value> = (0..types::TYPE_COUNT as u8)
+        .map(|t| json!({ "type": types::name(t), "mult": types::effectiveness(&g.chart, t, s.types) }))
+        .collect();
+    let hundo = Ivs { atk: 15, def: 15, sta: 15 };
+    let max_cp = json!({
+        "l20": ivcalc::cp(s.base, hundo, ivcalc::idx_of(20.0)),
+        "l25": ivcalc::cp(s.base, hundo, ivcalc::idx_of(25.0)),
+        "l40": ivcalc::cp(s.base, hundo, ivcalc::idx_of(40.0)),
+        "l50": ivcalc::cp(s.base, hundo, ivcalc::idx_of(50.0)),
+        "l51": ivcalc::cp(s.base, hundo, ivcalc::idx_of(51.0)),
+    });
+    let evolutions: Vec<&str> = g.species.iter().filter(|x| x.parent == s.id).map(|x| x.id.as_str()).collect();
+    let leagues: Value = LEAGUES.iter().map(|(n, l)| (n.to_string(), rank1(s, *l).unwrap_or(Value::Null))).collect::<serde_json::Map<_, _>>().into();
+    json!({
+        "id": s.id, "name": s.name, "dex": s.dex, "types": type_names(s.types),
+        "base": { "atk": s.base.atk, "def": s.base.def, "sta": s.base.sta },
+        "tags": tag_names(s.tags), "family": s.family, "parent": s.parent, "evolutions": evolutions,
+        "buddyKm": s.buddy_km, "thirdMoveCost": s.third_move_cost, "released": s.released,
+        "fast": s.fast.iter().map(|i| move_json(g.move_at(*i))).collect::<Vec<_>>(),
+        "charged": s.charged.iter().map(|i| move_json(g.move_at(*i))).collect::<Vec<_>>(),
+        "elite": s.elite.iter().map(|i| g.move_at(*i).id.clone()).collect::<Vec<_>>(),
+        "defense": weak, "maxCp": max_cp, "rank1": leagues,
+    })
+    .to_string()
+}
+
+/// IV solver for the manual calculator (and later the OCR pipeline).
+/// `stardust` 0 = unknown; `kind`: 0 normal, 1 lucky, 2 shadow, 3 purified.
+pub fn iv_solve(id: &str, cp: u32, hp: u32, stardust: u32, iv_floor: u8, kind: u8) -> String {
+    let Some(g) = gd() else { return "null".into() };
+    let Some(s) = g.species(id) else { return "null".into() };
+    let factor = match kind {
+        1 => 0.5,
+        2 => 1.2,
+        3 => 0.9,
+        _ => 1.0,
+    };
+    let level_range = if stardust > 0 {
+        let l = g.levels_for_stardust(stardust, factor);
+        l.first().zip(l.last()).map(|(a, b)| (*a, *b))
+    } else {
+        None
+    };
+    let floor = if kind == 1 { iv_floor.max(12) } else { iv_floor };
+    let input = ScanInput { cp, hp: (hp > 0).then_some(hp), level_range, iv_floor: floor, ..Default::default() };
+    let mut c = ivcalc::solve(s.base, &input);
+    c.sort_by(|a, b| b.iv.percent().total_cmp(&a.iv.percent()));
+    let total = c.len();
+    let rows: Vec<Value> = c
+        .iter()
+        .take(60)
+        .map(|x| {
+            let ranks: serde_json::Map<String, Value> = LEAGUES
+                .iter()
+                .map(|(n, l)| {
+                    let r = ivcalc::pvp_rank(s.base, x.iv, *l, floor);
+                    (n.to_string(), r.map(|r| json!({ "rank": r.rank, "cp": r.cp, "level": ivcalc::level_of(r.level_idx), "percent": r.percent })).unwrap_or(Value::Null))
+                })
+                .collect();
+            json!({ "level": ivcalc::level_of(x.level_idx), "iv": [x.iv.atk, x.iv.def, x.iv.sta], "percent": x.iv.percent(), "pvp": ranks })
+        })
+        .collect();
+    json!({ "total": total, "candidates": rows }).to_string()
+}
+
+pub fn type_chart() -> String {
+    let Some(g) = gd() else { return "null".into() };
+    json!({ "types": types::NAMES, "chart": g.chart.iter().map(|r| r.to_vec()).collect::<Vec<_>>(),
+            "weather": g.weather.iter().map(|(w, t)| json!({ "weather": w, "types": t.iter().map(|x| types::name(*x)).collect::<Vec<_>>() })).collect::<Vec<_>>() })
+    .to_string()
+}
+
+pub fn data_source() -> String {
+    gd().map(|g| g.source.clone()).unwrap_or_else(|| "no game data".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detail_and_solver_produce_json() {
+        let d: Value = serde_json::from_str(&species_detail("medicham")).unwrap();
+        assert_eq!(d["dex"], 308);
+        assert!(d["fast"].as_array().unwrap().len() >= 2);
+        assert!(d["rank1"]["great"]["cp"].as_u64().unwrap() <= 1500);
+        let r: Value = serde_json::from_str(&iv_solve("doduo", 527, 65, 1900, 4, 0)).unwrap();
+        assert!(r["total"].as_u64().unwrap() >= 1);
+        let idx: Value = serde_json::from_str(&species_index()).unwrap();
+        assert!(idx.as_array().unwrap().len() > 1000);
+        println!("{}", &species_detail("medicham")[..400]);
+    }
+}
+
+/// Read a Pokémon detail page from OCR lines (`l t r b<TAB>text`). Returns JSON or "null".
+pub fn scan_detail(ocr: &str) -> String {
+    use overpoke_core::detail;
+    let Some(g) = gd() else { return "null".into() };
+    let lines = detail::parse_lines(ocr);
+    let Some(s) = detail::resolve(g, &lines) else { return "null".into() };
+    let p = &s.page;
+    let nickname = p.name.clone().filter(|n| is_real_nickname(n, &s.species.name));
+    let mut c = s.candidates.clone();
+    c.sort_by(|a, b| b.iv.percent().total_cmp(&a.iv.percent()));
+    let best = c.first().copied();
+    let pvp = best.map(|b| {
+        let m: serde_json::Map<String, Value> = LEAGUES
+            .iter()
+            .map(|(n, l)| {
+                let r = ivcalc::pvp_rank(s.species.base, b.iv, *l, if p.lucky { 12 } else { 0 });
+                (n.to_string(), r.map(|r| json!({ "rank": r.rank, "cp": r.cp, "percent": r.percent })).unwrap_or(Value::Null))
+            })
+            .collect();
+        Value::Object(m)
+    });
+    let pct: Vec<f32> = c.iter().map(|x| x.iv.percent()).collect();
+    json!({
+        "speciesId": s.species.id, "speciesName": s.species.name, "dex": s.species.dex,
+        "nickname": nickname, "cp": p.cp, "hp": p.hp, "hpMax": p.hp_max,
+        "weight": p.weight, "height": p.height, "lucky": p.lucky, "shadow": s.shadow, "purified": s.purified,
+        "tags": p.tags, "moves": s.moves, "stardustCost": p.stardust_cost,
+        "candidates": c.len(),
+        "ivs": c.iter().take(10).map(|x| json!({ "level": ivcalc::level_of(x.level_idx), "iv": [x.iv.atk, x.iv.def, x.iv.sta], "percent": x.iv.percent() })).collect::<Vec<_>>(),
+        "minPercent": pct.iter().copied().fold(f32::MAX, f32::min),
+        "maxPercent": pct.iter().copied().fold(f32::MIN, f32::max),
+        "pvp": pvp,
+    })
+    .to_string()
+}
+
+/// True if `name` is NOT just the species name (i.e. it's a real nickname).
+fn is_real_nickname(name: &str, species_display: &str) -> bool {
+    let base = species_display.split(" (").next().unwrap_or(species_display);
+    overpoke_core::gamedata::normalize(name) != overpoke_core::gamedata::normalize(base)
+}
+
+#[cfg(test)]
+mod scan_tests {
+    #[test]
+    fn scan_detail_json() {
+        let ocr = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../overpoke-core/tests/fixtures/detail_203351.txt")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&super::scan_detail(&ocr)).unwrap();
+        assert_eq!(v["speciesId"], "machamp");
+        assert_eq!(v["lucky"], true);
+        assert!(v["nickname"].is_string());
+        assert!(v["candidates"].as_u64().unwrap() >= 1);
+    }
+}
+

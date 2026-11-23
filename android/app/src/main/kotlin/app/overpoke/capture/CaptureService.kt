@@ -1,0 +1,272 @@
+package app.overpoke.capture
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.Looper
+import android.os.SystemClock
+import android.view.Gravity
+import android.view.WindowManager
+import android.widget.TextView
+import app.overpoke.core.FrameResult
+import app.overpoke.core.NativeCore
+import app.overpoke.data.PokemonStore
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Foreground service that receives screen frames from MediaProjection and passes them to the
+ * Rust core. Strictly read-only: it never touches the game, it only looks at pixels the user
+ * agreed to share.
+ *
+ * Battery notes:
+ * - The VirtualDisplay only produces a frame when the screen content changes, so a static
+ *   screen costs nothing.
+ * - Frames are captured at half resolution and analysed at most every [minIntervalMs];
+ *   the interval stretches towards [IDLE_INTERVAL_MS] while nothing changes.
+ * - Analysis runs on one background thread, with zero copies of the pixel buffer.
+ */
+class CaptureService : Service() {
+
+    private lateinit var thread: HandlerThread
+    private lateinit var worker: Handler
+    private val main = Handler(Looper.getMainLooper())
+
+    private var projection: MediaProjection? = null
+    private var display: VirtualDisplay? = null
+    private var reader: ImageReader? = null
+    private var bubble: TextView? = null
+
+    private var lastAnalysis = 0L
+    private var minIntervalMs = ACTIVE_INTERVAL_MS
+    private var lastLabel: String? = null
+    private var lastUnknownSave = 0L
+
+    // Detail-page scanning: scan once each time a detail page settles (new Pokémon, swipe, power-up).
+    private val ocr = Ocr()
+    private var detailPendingSince = 0L
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        thread = HandlerThread("overpoke-frames").apply { start() }
+        worker = Handler(thread.looper)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        // Android 14+: must be in the foreground with type mediaProjection *before*
+        // calling getMediaProjection().
+        startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+
+        val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
+        val data: Intent? = intent?.getParcelableExtra(EXTRA_DATA, Intent::class.java)
+        if (resultCode == 0 || data == null || projection != null) return START_NOT_STICKY
+
+        val mpm = getSystemService(MediaProjectionManager::class.java)
+        val mp = mpm.getMediaProjection(resultCode, data) ?: run { stopSelf(); return START_NOT_STICKY }
+        mp.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() = main.post { stopSelf() }.let { }
+        }, main)
+        projection = mp
+        startCapture(mp)
+        showBubble()
+        return START_NOT_STICKY
+    }
+
+    private fun startCapture(mp: MediaProjection) {
+        val metrics = resources.displayMetrics
+        // 2/3 resolution: small HP / stardust text stays readable for OCR (~22 px tall) while
+        // using ~45% of the memory bandwidth of full resolution.
+        val w = metrics.widthPixels * 2 / 3
+        val h = metrics.heightPixels * 2 / 3
+        val r = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
+        r.setOnImageAvailableListener({ onFrame(it) }, worker)
+        reader = r
+        display = mp.createVirtualDisplay(
+            "overpoke", w, h, metrics.densityDpi * 2 / 3,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, r.surface, null, worker,
+        )
+    }
+
+    private fun onFrame(r: ImageReader) {
+        val image = r.acquireLatestImage() ?: return
+        image.use {
+            val now = SystemClock.uptimeMillis()
+            if (now - lastAnalysis < minIntervalMs) return
+            lastAnalysis = now
+            val plane = it.planes[0]
+            val res = FrameResult.of(
+                NativeCore.analyzeFrame(plane.buffer, it.width, it.height, plane.rowStride, plane.pixelStride),
+            )
+            if (!res.valid) return
+            // Adaptive rate: react quickly while things move, back off when static.
+            minIntervalMs = if (res.changed) ACTIVE_INTERVAL_MS
+            else (minIntervalMs * 2).coerceAtMost(IDLE_INTERVAL_MS)
+
+            // Learning mode: keep one picture of each stable screen OverPoke doesn't recognise yet,
+            // so it can be labelled and added to the classifier later.
+            if (!res.known && !res.changed && now - lastUnknownSave > UNKNOWN_SAVE_GAP_MS &&
+                Prefs.saveUnknown(this) && NativeCore.claimUnknownSave()
+            ) {
+                lastUnknownSave = now
+                saveFrame(it, res)
+            }
+
+            val label = res.labelName
+            if (label == DETAIL) {
+                if (lastLabel != DETAIL || res.changed) {
+                    if (detailPendingSince == 0L) detailPendingSince = now
+                }
+                // Scan once the page has stopped moving (or after a short wait if the sprite
+                // keeps animating).
+                if (detailPendingSince != 0L && (!res.changed || now - detailPendingSince > DETAIL_SETTLE_MS)) {
+                    detailPendingSince = 0L
+                    scanDetail(it)
+                }
+            } else detailPendingSince = 0L
+
+            if (label != lastLabel) {
+                lastLabel = label
+                if (label != DETAIL) main.post { bubble?.text = "● $label" }
+            }
+        }
+    }
+
+    /** Copy an ImageReader frame into a Bitmap (dropping row padding). Caller recycles. */
+    private fun toBitmap(image: android.media.Image): Bitmap {
+        val plane = image.planes[0]
+        val buf = plane.buffer.apply { rewind() }
+        val padded = Bitmap.createBitmap(plane.rowStride / plane.pixelStride, image.height, Bitmap.Config.ARGB_8888)
+        padded.copyPixelsFromBuffer(buf)
+        if (padded.width == image.width) return padded
+        return Bitmap.createBitmap(padded, 0, 0, image.width, image.height).also { padded.recycle() }
+    }
+
+    private fun scanDetail(image: android.media.Image) {
+        main.post { bubble?.text = "● reading…" }
+        val bmp = toBitmap(image)
+        val summary = try {
+            val json = NativeCore.scanDetail(ocr.read(bmp))
+            if (json == "null") "● couldn't read this Pokémon"
+            else "● " + PokemonStore.save(this, org.json.JSONObject(json)) + "  ✓ saved"
+        } catch (e: Exception) {
+            android.util.Log.w("OverPoke", "detail scan failed", e)
+            "● scan failed"
+        } finally {
+            bmp.recycle()
+        }
+        main.post { bubble?.text = summary }
+    }
+
+    private fun saveFrame(image: android.media.Image, res: FrameResult) {
+        val bmp = toBitmap(image)
+        val name = "unknown_%s_near-%s_d%d.jpg".format(
+            SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()), res.nearestName, res.distance,
+        )
+        val dir = UnknownFrames.dir(this)
+        java.io.File(dir, name).outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+        bmp.recycle()
+    }
+
+    private fun showBubble() {
+        val wm = getSystemService(WindowManager::class.java)
+        val tv = TextView(this).apply {
+            text = "● starting…"
+            setTextColor(Color.WHITE)
+            textSize = 11f
+            setPadding(24, 10, 24, 10)
+            background = GradientDrawable().apply {
+                cornerRadius = 40f
+                setColor(Color.argb(170, 20, 20, 30))
+            }
+        }
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            // Never steals focus or touches: the game behaves exactly as without OverPoke.
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.END
+            x = 24
+            y = 140
+        }
+        wm.addView(tv, lp)
+        bubble = tv
+    }
+
+    private fun buildNotification(): Notification {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL, "Screen reading", NotificationManager.IMPORTANCE_LOW),
+        )
+        val stop = PendingIntent.getService(
+            this, 0, Intent(this, CaptureService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        return Notification.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setContentTitle("OverPoke is reading the screen")
+            .setContentText("Read-only. Tap Stop to end.")
+            .addAction(Notification.Action.Builder(null, "Stop", stop).build())
+            .setOngoing(true)
+            .build()
+    }
+
+    override fun onDestroy() {
+        bubble?.let { getSystemService(WindowManager::class.java).removeView(it) }
+        bubble = null
+        display?.release()
+        reader?.close()
+        projection?.stop()
+        worker.post { ocr.close() }
+        projection = null
+        thread.quitSafely()
+        super.onDestroy()
+    }
+
+    companion object {
+        const val EXTRA_RESULT_CODE = "resultCode"
+        const val EXTRA_DATA = "data"
+        const val ACTION_STOP = "app.overpoke.STOP"
+        private const val CHANNEL = "capture"
+        private const val NOTIFICATION_ID = 1
+        private const val ACTIVE_INTERVAL_MS = 250L
+        private const val IDLE_INTERVAL_MS = 2000L
+        private const val UNKNOWN_SAVE_GAP_MS = 5000L
+        private const val DETAIL = "pokemon_detail"
+        private const val DETAIL_SETTLE_MS = 1200L
+
+        fun start(ctx: Context, resultCode: Int, data: Intent) {
+            ctx.startForegroundService(
+                Intent(ctx, CaptureService::class.java)
+                    .putExtra(EXTRA_RESULT_CODE, resultCode)
+                    .putExtra(EXTRA_DATA, data),
+            )
+        }
+    }
+}

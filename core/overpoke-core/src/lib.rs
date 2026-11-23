@@ -1,0 +1,11 @@
+//! OverPoke core: everything that runs per frame or is pure game logic.
+//! No Android dependencies, so it is fully testable on the desktop.
+
+pub mod classify;
+pub mod damage;
+pub mod detail;
+pub mod gamedata;
+pub mod ivcalc;
+pub mod pokeid;
+pub mod thumb;
+pub mod types;

@@ -1,0 +1,300 @@
+//! Reads a Pokémon detail page from OCR output and works out species, level and IVs.
+//!
+//! Input: OCR lines as `left top right bottom<TAB>text`, coordinates normalised to 0..1 with the
+//! origin top-left (the Android app produces this from ML Kit; `tools/ocr.swift` produces the
+//! same from Apple Vision for test fixtures).
+//!
+//! The layout facts this relies on (screen-catalogue.md, real screenshots):
+//! - `CP####` top-centre (may be merged with candy fly-ins: "CP19 2SEWADDOLE CAND")
+//! - name/nickname directly above `xx / yy HP`; optional "LUCKY POKÉMON" between them
+//! - tag chips between the HP line and the weight row
+//! - weight (`3.07kg`) left, types (`BUG / GRASS`) centre, height (`0.41m`) right
+//! - candy name (`MACHOP CANDY`, sometimes split over two lines) in the middle column
+//! - `POWER UP` followed on the same row by the stardust cost and candy cost
+//! - moves listed below `GYMS & RAIDS`
+
+use crate::gamedata::{normalize, tag, GameData, Species};
+use crate::ivcalc::{self, Candidate, ScanInput};
+use crate::types;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    pub l: f32,
+    pub t: f32,
+    pub r: f32,
+    pub b: f32,
+    pub text: String,
+}
+
+impl Line {
+    fn cy(&self) -> f32 {
+        (self.t + self.b) / 2.0
+    }
+    fn cx(&self) -> f32 {
+        (self.l + self.r) / 2.0
+    }
+    fn upper(&self) -> String {
+        self.text.to_uppercase()
+    }
+}
+
+pub fn parse_lines(s: &str) -> Vec<Line> {
+    s.lines()
+        .filter_map(|line| {
+            let (coords, text) = line.split_once('\t')?;
+            let v: Vec<f32> = coords.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+            (v.len() == 4).then(|| Line { l: v[0], t: v[1], r: v[2], b: v[3], text: text.trim().to_string() })
+        })
+        .collect()
+}
+
+/// Everything read from the page, before game-data resolution.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DetailPage {
+    pub cp: Option<u32>,
+    pub hp: Option<u32>,
+    pub hp_max: Option<u32>,
+    pub name: Option<String>,
+    pub lucky: bool,
+    pub tags: Vec<String>,
+    pub weight: Option<String>,
+    pub height: Option<String>,
+    pub types: Vec<u8>,
+    pub candy: Option<String>,
+    pub stardust_cost: Option<u32>,
+    pub moves: Vec<String>,
+}
+
+fn digits(s: &str) -> Option<u32> {
+    let d: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
+    d.parse().ok()
+}
+
+fn parse_cp(lines: &[Line]) -> Option<u32> {
+    for l in lines.iter().filter(|l| l.t < 0.2) {
+        let compact: String = l.upper().chars().filter(|c| !c.is_whitespace()).collect();
+        if let Some(i) = compact.find("CP") {
+            let num: String = compact[i + 2..].chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Ok(v) = num.parse::<u32>() {
+                if (10..=10000).contains(&v) {
+                    return Some(v);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn parse_hp(lines: &[Line]) -> Option<(usize, u32, u32)> {
+    lines.iter().enumerate().find_map(|(i, l)| {
+        let u = l.upper();
+        let body = u.strip_suffix("HP")?.trim();
+        let (a, b) = body.split_once('/')?;
+        Some((i, digits(a)?, digits(b)?))
+    })
+}
+
+fn parse_unit(text: &str, unit: &str) -> Option<String> {
+    let t = text.trim().to_lowercase();
+    let n = t.strip_suffix(unit)?.trim();
+    (!n.is_empty() && n.chars().all(|c| c.is_ascii_digit() || c == '.')).then(|| n.to_string())
+}
+
+/// Parse the raw page. Pure layout logic, no game data needed.
+pub fn read_page(lines: &[Line]) -> DetailPage {
+    let mut p = DetailPage { cp: parse_cp(lines), ..Default::default() };
+    let hp = parse_hp(lines);
+    let hp_line = hp.map(|(i, _, _)| &lines[i]);
+    if let Some((_, h, m)) = hp {
+        p.hp = Some(h);
+        p.hp_max = Some(m);
+    }
+    p.lucky = lines.iter().any(|l| l.upper().contains("LUCKY POK"));
+
+    if let Some(hl) = hp_line {
+        // Name: the closest centred line above the HP line that isn't the lucky banner.
+        p.name = lines
+            .iter()
+            .filter(|l| l.b <= hl.t + 0.005 && l.t > hl.t - 0.1 && (l.cx() - 0.5).abs() < 0.15)
+            .filter(|l| !l.upper().contains("LUCKY POK"))
+            .max_by(|a, b| a.b.total_cmp(&b.b))
+            .map(|l| l.text.trim_end_matches(['.', '•', ' ']).to_string());
+    }
+
+    // Weight / height row.
+    let weight = lines.iter().find_map(|l| parse_unit(&l.text, "kg").map(|v| (v, l)));
+    p.height = lines.iter().find_map(|l| parse_unit(&l.text, "m"));
+    if let Some((w, wl)) = &weight {
+        p.weight = Some(w.clone());
+        // Types: centre column on the label row just below the weight value.
+        for l in lines.iter().filter(|l| l.t > wl.t && l.t < wl.b + 0.04 && (l.cx() - 0.5).abs() < 0.15) {
+            let ts: Vec<u8> = l.text.split('/').filter_map(types::by_name).collect();
+            if !ts.is_empty() {
+                p.types = ts;
+            }
+        }
+        // Tags: centred chips between the HP line and the weight row.
+        if let Some(hl) = hp_line {
+            p.tags = lines
+                .iter()
+                .filter(|l| l.t > hl.b && l.b < wl.t && l.cx() > 0.15 && l.cx() < 0.85)
+                .map(|l| l.text.clone())
+                .collect();
+        }
+    }
+
+    // Candy: lower half; "X CANDY" on one line or "X" above "CANDY". The column moves when the
+    // page has a mega-energy counter, so match by text rather than position.
+    let mid = |l: &&Line| l.t > 0.5 && l.cx() > 0.3;
+    for l in lines.iter().filter(mid) {
+        let u = l.upper();
+        if let Some(name) = u.strip_suffix(" CANDY") {
+            p.candy = Some(name.trim().to_string());
+            break;
+        }
+        if u == "CANDY" {
+            if let Some(above) = lines.iter().filter(mid).filter(|a| a.b <= l.t + 0.005 && a.b > l.t - 0.03).last() {
+                p.candy = Some(above.upper().trim().to_string());
+                break;
+            }
+        }
+    }
+
+    // Stardust cost: first plausible number on the POWER UP row, right of the label.
+    // ML Kit sometimes drops the space ("POWERUP").
+    if let Some(pu) = lines.iter().find(|l| l.upper().replace(' ', "").contains("POWERUP")) {
+        let mut row: Vec<&Line> = lines.iter().filter(|l| l.l > pu.r && (l.cy() - pu.cy()).abs() < 0.02).collect();
+        row.sort_by(|a, b| a.l.total_cmp(&b.l));
+        p.stardust_cost = row.iter().filter_map(|l| digits(&l.text)).find(|v| (100..=20000).contains(v));
+    }
+
+    // Moves: left column below the GYMS & RAIDS header.
+    if let Some(h) = lines.iter().find(|l| l.upper().contains("GYMS & RAIDS")) {
+        p.moves = lines
+            .iter()
+            .filter(|l| l.t > h.b && l.l < 0.5 && !l.upper().contains("NEW ATTACK") && !l.upper().contains("BONUS"))
+            .map(|l| l.text.trim_end_matches(['•', '.', ' ']).to_string())
+            .collect();
+    }
+    p
+}
+
+/// Result of resolving a page against the game data.
+#[derive(Clone, Debug)]
+pub struct Scan {
+    pub page: DetailPage,
+    pub species: &'static Species,
+    pub shadow: bool,
+    pub purified: bool,
+    pub candidates: Vec<Candidate>,
+    pub moves: Vec<String>,
+}
+
+fn candidate_species(gd: &'static GameData, page: &DetailPage) -> Vec<&'static Species> {
+    let mut out: Vec<&Species> = Vec::new();
+    if let Some(n) = &page.name {
+        out = gd.species_by_name(n);
+    }
+    if out.is_empty() {
+        if let Some(c) = &page.candy {
+            let family = format!("FAMILY_{}", c.replace(['.', '\''], "").replace([' ', '-'], "_"));
+            out = gd.species.iter().filter(|s| s.family == family).collect();
+        }
+    }
+    // Types narrow regional forms and nicknamed Pokémon.
+    if !page.types.is_empty() {
+        let want: Vec<u8> = page.types.clone();
+        let filtered: Vec<&Species> = out
+            .iter()
+            .copied()
+            .filter(|s| {
+                let mut have: Vec<u8> = s.types.iter().copied().filter(|t| *t != types::NONE).collect();
+                let mut w = want.clone();
+                have.sort();
+                w.sort();
+                have == w
+            })
+            .collect();
+        if !filtered.is_empty() {
+            out = filtered;
+        }
+    }
+    // Weight/height vs the Pokédex average: tells Gastly (0.1 kg) from Gengar (40.5 kg) when a
+    // nickname hides the species. XXS…XXL stay well inside these bounds.
+    let w: Option<f32> = page.weight.as_deref().and_then(|v| v.parse().ok());
+    let h: Option<f32> = page.height.as_deref().and_then(|v| v.parse().ok());
+    let plausible: Vec<&Species> = out
+        .iter()
+        .copied()
+        .filter(|s| {
+            let ok_w = w.is_none_or(|w| s.avg_weight_kg <= 0.0 || (0.2..=4.0).contains(&(w / s.avg_weight_kg)));
+            let ok_h = h.is_none_or(|h| s.avg_height_m <= 0.0 || (0.4..=2.2).contains(&(h / s.avg_height_m)));
+            ok_w && ok_h
+        })
+        .collect();
+    if !plausible.is_empty() {
+        out = plausible;
+    }
+    // Shadow variants are handled via the stardust factor; mega forms never appear here.
+    out.retain(|s| !s.has(tag::SHADOW) && !s.has(tag::MEGA) && !s.has(tag::SUPER_MEGA));
+    out
+}
+
+/// Resolve species and IVs. Returns `None` if the page doesn't contain enough to identify them.
+pub fn resolve(gd: &'static GameData, lines: &[Line]) -> Option<Scan> {
+    let page = read_page(lines);
+    let cp = page.cp?;
+    let species = candidate_species(gd, &page);
+    // (factor, shadow, purified) — lucky halves the cost.
+    let factors: Vec<(f32, bool, bool)> = if page.lucky {
+        vec![(0.5, false, false)]
+    } else {
+        vec![(1.0, false, false), (1.2, true, false), (0.9, false, true)]
+    };
+    for &(factor, shadow, purified) in &factors {
+        for s in &species {
+            let level_range = page.stardust_cost.and_then(|c| {
+                let l = gd.levels_for_stardust(c, factor);
+                l.first().zip(l.last()).map(|(a, b)| (*a, *b))
+            });
+            if page.stardust_cost.is_some() && level_range.is_none() {
+                continue;
+            }
+            let input = ScanInput {
+                cp,
+                hp: page.hp_max,
+                level_range,
+                iv_floor: if page.lucky { 12 } else { 0 },
+                ..Default::default()
+            };
+            let candidates = ivcalc::solve(s.base, &input);
+            if !candidates.is_empty() {
+                let known: Vec<String> = s
+                    .fast
+                    .iter()
+                    .chain(s.charged.iter())
+                    .map(|i| gd.move_at(*i).name.clone())
+                    .collect();
+                let moves = page
+                    .moves
+                    .iter()
+                    .filter_map(|m| known.iter().find(|k| normalize(k) == normalize(m)).cloned())
+                    .collect();
+                return Some(Scan { page, species: s, shadow, purified, candidates, moves });
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_lines() {
+        let l = parse_lines("0.1 0.2 0.3 0.4\tCP192\nbad line\n");
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0].text, "CP192");
+    }
+}

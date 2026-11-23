@@ -1,0 +1,80 @@
+//! Detail-page reading against OCR of real screenshots (tests/fixtures, made with tools/ocr.swift).
+
+use overpoke_core::detail::{parse_lines, read_page, resolve};
+use overpoke_core::gamedata::embedded;
+use overpoke_core::ivcalc::{idx_of, Ivs};
+
+fn lines(name: &str) -> Vec<overpoke_core::detail::Line> {
+    let p = format!("{}/tests/fixtures/{name}.txt", env!("CARGO_MANIFEST_DIR"));
+    parse_lines(&std::fs::read_to_string(p).unwrap())
+}
+
+#[test]
+fn swadloon_page() {
+    let l = lines("detail_210851");
+    let p = read_page(&l);
+    assert_eq!(p.cp, Some(192), "CP merged with candy fly-in");
+    assert_eq!((p.hp, p.hp_max), (Some(48), Some(48)));
+    assert_eq!(p.name.as_deref(), Some("Swadloon"));
+    assert_eq!(p.weight.as_deref(), Some("3.07"));
+    assert_eq!(p.height.as_deref(), Some("0.41"));
+    assert_eq!(p.candy.as_deref(), Some("SEWADDLE"), "candy split over two lines");
+    assert_eq!(p.stardust_cost, Some(600));
+    assert_eq!(p.types.len(), 2);
+    let s = resolve(embedded().unwrap(), &l).unwrap();
+    assert_eq!(s.species.id, "swadloon");
+    assert!(!s.candidates.is_empty());
+    assert_eq!(s.moves, vec!["Bug Bite", "Silver Wind"]);
+}
+
+#[test]
+fn doduo_page() {
+    let l = lines("detail_204858");
+    let p = read_page(&l);
+    assert_eq!(p.cp, Some(527));
+    assert_eq!(p.stardust_cost, Some(1900));
+    assert_eq!(p.candy.as_deref(), Some("DODUO"));
+    let s = resolve(embedded().unwrap(), &l).unwrap();
+    assert_eq!(s.species.id, "doduo");
+    assert!(s.candidates.iter().all(|c| (idx_of(15.0)..=idx_of(16.5)).contains(&c.level_idx)));
+}
+
+#[test]
+fn lucky_machamp_with_nickname_resolves_by_candy() {
+    let l = lines("detail_203351");
+    let p = read_page(&l);
+    assert!(p.lucky);
+    assert_eq!(p.cp, Some(2469));
+    assert_eq!(p.stardust_cost, Some(2250));
+    assert_eq!(p.tags, vec!["Special Events", "Shiny"]);
+    let s = resolve(embedded().unwrap(), &l).unwrap();
+    assert_eq!(s.species.id, "machamp");
+    assert!(
+        s.candidates.iter().any(|c| c.iv == Ivs { atk: 15, def: 13, sta: 14 } && c.level_idx == idx_of(28.5)),
+        "{:?}",
+        s.candidates
+    );
+    assert_eq!(s.moves, vec!["Karate Chop", "Close Combat"]);
+}
+
+#[test]
+fn xxl_machamp_heaviest_label() {
+    let l = lines("detail_203342");
+    let p = read_page(&l);
+    assert_eq!(p.cp, Some(1680));
+    assert_eq!(p.name.as_deref(), Some("SE"));
+    assert_eq!(p.weight.as_deref(), Some("210.88"));
+    assert_eq!(p.stardust_cost, Some(2500));
+    let s = resolve(embedded().unwrap(), &l).unwrap();
+    assert_eq!(s.species.id, "machamp");
+}
+
+#[test]
+fn gengar_with_mega_tag() {
+    let l = lines("detail_203346");
+    let s = resolve(embedded().unwrap(), &l).unwrap();
+    assert_eq!(s.species.id, "gengar");
+    assert_eq!(s.page.tags, vec!["Special Events", "Mega"]);
+    // Nickname says ⑮⑭⑪.
+    assert!(s.candidates.iter().any(|c| c.iv == Ivs { atk: 15, def: 14, sta: 11 }), "{:?}", s.candidates);
+}
