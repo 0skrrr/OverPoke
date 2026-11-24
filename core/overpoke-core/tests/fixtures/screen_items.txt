@@ -1,0 +1,27 @@
+0.0804 0.2297 0.1704 0.2500	x32
+0.0804 0.4331 0.1383 0.4535	×8
+0.0836 0.5916 0.1994 0.6119	x338
+0.0804 0.7485 0.1994 0.7689	х648
+0.0836 0.9099 0.1318 0.9259	x1
+0.4309 0.0509 0.5595 0.0654	ITEMS
+0.4084 0.0756 0.5884 0.0887	1551/1600
+0.3215 0.1613 0.6045 0.1819	Max Revive
+0.3151 0.1919 0.8714 0.2078	A medicine that can revive fainted
+0.3183 0.2136 0.8328 0.2312	Pokémon. It also fully restores a
+0.3147 0.2309 0.8558 0.2516	fainted Pokémon's maximum HP.
+0.3891 0.3140 0.6013 0.3286	POKÉ BALLS
+0.3213 0.3643 0.5501 0.3857	Poké Ball
+0.3151 0.3967 0.9132 0.4128	A device for catching wild Pokémon.
+0.3151 0.4172 0.8617 0.4348	It's thrown like a ball, comfortably
+0.3183 0.4360 0.7042 0.4549	encapsulating its target.
+0.3180 0.5211 0.5630 0.5429	Great Ball
+0.3151 0.5538 0.9325 0.5712	A high-performance ball with a higher
+0.3151 0.5740 0.9132 0.5916	catch rate than a standard Poké Ball.
+0.3213 0.6794 0.5499 0.7007	Ultra Ball
+0.3149 0.7094 0.8395 0.7289	An ultra-performance ball with a
+0.3149 0.7299 0.8845 0.7500	higher catch rate than a Great Ball.
+0.3215 0.8372 0.5981 0.8576	Master Ball
+0.3151 0.8677 0.9035 0.8838	The best Poké Ball with the ultimate
+0.3119 0.8895 0.9260 0.9070	level of performance. With it, you will
+0.3151 0.9098 0.4631 0.9245	catch an›
+0.5077 0.9084 0.9167 0.9259	ild Pokémon without fail.

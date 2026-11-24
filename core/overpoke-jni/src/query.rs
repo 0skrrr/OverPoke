@@ -218,3 +218,30 @@ mod scan_tests {
     }
 }
 
+
+/// Tracker facts for a classified screen, as a JSON array of `{ "kind": …, … }` objects.
+pub fn scan_facts(label: &str, ocr: &str) -> String {
+    use overpoke_core::screens::{self, Fact};
+    let lines = overpoke_core::detail::parse_lines(ocr);
+    let facts: Vec<Value> = screens::read(label, &lines)
+        .into_iter()
+        .map(|f| match f {
+            Fact::Counter { key, value, max } => json!({ "kind": "counter", "key": key, "value": value, "max": max }),
+            Fact::TagCount { tag, count } => json!({ "kind": "tag", "tag": tag, "count": count }),
+            Fact::Friend { name, nickname, status, gift_waiting } => {
+                json!({ "kind": "friend", "name": name, "nickname": nickname, "status": status, "giftWaiting": gift_waiting })
+            }
+            Fact::FriendProfile { name, nickname, level, xp, gift_sent } => {
+                json!({ "kind": "friendProfile", "name": name, "nickname": nickname, "level": level, "xp": xp, "giftSent": gift_sent })
+            }
+            Fact::GiftOpened { sender, stop, place } => json!({ "kind": "giftOpened", "sender": sender, "stop": stop, "place": place }),
+            Fact::Item { name, count } => json!({ "kind": "item", "name": name, "count": count }),
+            Fact::Egg { walked, km } => json!({ "kind": "egg", "walked": walked, "km": km }),
+            Fact::EggDetail { walked, km, received_place, received_date } => {
+                json!({ "kind": "eggDetail", "walked": walked, "km": km, "place": received_place, "date": received_date })
+            }
+            Fact::TrainerStat { key, value } => json!({ "kind": "stat", "key": key, "value": value }),
+        })
+        .collect();
+    Value::Array(facts).to_string()
+}

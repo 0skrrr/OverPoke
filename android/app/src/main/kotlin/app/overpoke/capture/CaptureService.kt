@@ -27,6 +27,7 @@ import android.view.WindowManager
 import android.widget.TextView
 import app.overpoke.core.FrameResult
 import app.overpoke.core.NativeCore
+import app.overpoke.data.FactsStore
 import app.overpoke.data.PokemonStore
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -62,7 +63,8 @@ class CaptureService : Service() {
 
     // Detail-page scanning: scan once each time a detail page settles (new Pokémon, swipe, power-up).
     private val ocr = Ocr()
-    private var detailPendingSince = 0L
+    private var scanPendingSince = 0L
+    private var lastScan = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -136,21 +138,22 @@ class CaptureService : Service() {
             }
 
             val label = res.labelName
-            if (label == DETAIL || label == APPRAISAL) {
-                if ((lastLabel != DETAIL && lastLabel != APPRAISAL) || res.changed) {
-                    if (detailPendingSince == 0L) detailPendingSince = now
+            // Screens worth reading: scan once each time one settles (new Pokémon, swipe,
+            // scroll, power-up…), never per frame.
+            if (label in SCAN_LABELS) {
+                if (label != lastLabel || res.changed) {
+                    if (scanPendingSince == 0L) scanPendingSince = now
                 }
-                // Scan once the page has stopped moving (or after a short wait if the sprite
-                // keeps animating).
-                if (detailPendingSince != 0L && (!res.changed || now - detailPendingSince > DETAIL_SETTLE_MS)) {
-                    detailPendingSince = 0L
-                    scanDetail(it)
+                if (scanPendingSince != 0L && (!res.changed || now - scanPendingSince > SETTLE_MS) && now - lastScan > MIN_SCAN_GAP_MS) {
+                    scanPendingSince = 0L
+                    lastScan = now
+                    if (label == DETAIL || label == APPRAISAL) scanDetail(it) else scanTracker(it, label)
                 }
-            } else detailPendingSince = 0L
+            } else scanPendingSince = 0L
 
             if (label != lastLabel) {
                 lastLabel = label
-                if (label != DETAIL && label != APPRAISAL) main.post { bubble?.text = "● $label" }
+                if (label !in SCAN_LABELS) main.post { bubble?.text = "● $label" }
             }
         }
     }
@@ -176,6 +179,20 @@ class CaptureService : Service() {
         } catch (e: Exception) {
             android.util.Log.w("OverPoke", "detail scan failed", e)
             "● scan failed"
+        } finally {
+            bmp.recycle()
+        }
+        main.post { bubble?.text = summary }
+    }
+
+    private fun scanTracker(image: android.media.Image, label: String) {
+        val bmp = toBitmap(image)
+        val summary = try {
+            val n = FactsStore.save(this, org.json.JSONArray(NativeCore.scanFacts(label, ocr.read(bmp))))
+            if (n == 0) "● $label" else "● $label  ✓ $n saved"
+        } catch (e: Exception) {
+            android.util.Log.w("OverPoke", "tracker scan failed", e)
+            "● $label"
         } finally {
             bmp.recycle()
         }
@@ -261,7 +278,12 @@ class CaptureService : Service() {
         private const val UNKNOWN_SAVE_GAP_MS = 5000L
         private const val DETAIL = "pokemon_detail"
         private const val APPRAISAL = "appraisal"
-        private const val DETAIL_SETTLE_MS = 1200L
+        private const val SETTLE_MS = 1200L
+        private const val MIN_SCAN_GAP_MS = 1500L
+        private val SCAN_LABELS = setOf(
+            DETAIL, APPRAISAL, "tags", "friends_list", "friend_profile", "gift_open", "items", "eggs",
+            "egg_detail", "profile_me", "storage_grid", "storage_search",
+        )
 
         fun start(ctx: Context, resultCode: Int, data: Intent) {
             ctx.startForegroundService(

@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.util.Log
 import app.overpoke.capture.Ocr
 import app.overpoke.core.NativeCore
+import app.overpoke.data.FactsStore
 import app.overpoke.data.PokemonStore
 import org.json.JSONObject
 import java.io.File
@@ -28,10 +29,18 @@ class DebugScanActivity : Activity() {
                 val scaled = android.graphics.Bitmap.createScaledBitmap(bmp, bmp.width * 2 / 3, bmp.height * 2 / 3, true)
                 val t0 = System.nanoTime()
                 val lines = ocr.read(scaled)
-                val px = java.nio.ByteBuffer.allocateDirect(scaled.byteCount).also { scaled.copyPixelsToBuffer(it) }
-                val json = NativeCore.scanScreen(lines, px, scaled.width, scaled.height, scaled.rowBytes, 4)
+                // Files named "<label>__name.png" are tracker screens; others are detail pages.
+                val label = f.name.substringBefore("__", "")
+                val summary: String
+                if (label.isNotEmpty()) {
+                    val facts = org.json.JSONArray(NativeCore.scanFacts(label, lines))
+                    summary = "$label: ${FactsStore.save(this, facts)} facts " + facts.toString().take(300)
+                } else {
+                    val px = java.nio.ByteBuffer.allocateDirect(scaled.byteCount).also { scaled.copyPixelsToBuffer(it) }
+                    val json = NativeCore.scanScreen(lines, px, scaled.width, scaled.height, scaled.rowBytes, 4)
+                    summary = if (json == "null") "UNREADABLE" else PokemonStore.save(this, JSONObject(json))
+                }
                 val ms = (System.nanoTime() - t0) / 1_000_000
-                val summary = if (json == "null") "UNREADABLE" else PokemonStore.save(this, JSONObject(json))
                 Log.i("OverPokeScan", "${f.name}: $summary  (${ms} ms)")
                 Log.d("OverPokeScan", "OCR ${f.name}:\n$lines")
             }

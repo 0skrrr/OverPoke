@@ -4,6 +4,7 @@
 //! overpoke-tools build <labels.tsv> <image_dir> <out.bin>   build classifier templates
 //! overpoke-tools eval  <labels.tsv> <image_dir>             leave-one-out accuracy
 //! overpoke-tools import <pvpoke.json> <pokeminers.json> <out.bin>  build game data
+//! overpoke-tools facts <label> <ocr.txt>                     print facts read from a screen
 //! ```
 //! `labels.tsv`: one `filename<TAB>label` per line. Lines starting with `#` are ignored.
 
@@ -66,6 +67,12 @@ fn main() -> ExitCode {
             println!("leave-one-out: {ok}/{} correct; worst correct distance {worst_correct}", c.len());
         }),
         Some("import") if args.len() == 5 => import::run(&args[2], &args[3], &args[4]),
+        Some("facts") if args.len() == 4 => std::fs::read_to_string(&args[3]).map_err(|e| e.to_string()).map(|t| {
+            let lines = overpoke_core::detail::parse_lines(&t);
+            for f in overpoke_core::screens::read(&args[2], &lines) {
+                println!("{f:?}");
+            }
+        }),
         _ => Err("usage: overpoke-tools build <labels.tsv> <dir> <out.bin> | eval <labels.tsv> <dir> | import <pvpoke.json> <pokeminers.json> <out.bin>".into()),
     };
     match res {

@@ -27,10 +27,10 @@ pub struct Line {
 }
 
 impl Line {
-    fn cy(&self) -> f32 {
+    pub fn cy(&self) -> f32 {
         (self.t + self.b) / 2.0
     }
-    fn cx(&self) -> f32 {
+    pub fn cx(&self) -> f32 {
         (self.l + self.r) / 2.0
     }
     fn upper(&self) -> String {

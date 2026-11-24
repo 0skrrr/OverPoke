@@ -107,33 +107,6 @@ fun CollectionScreen(modifier: Modifier) {
 }
 
 @Composable
-fun TrainerScreen(modifier: Modifier) {
-    val ctx = LocalContext.current
-    val counts = remember { Db.get(ctx).counts() }
-    val names = mapOf(
-        "friend" to "Friends", "gift" to "Gifts", "research_task" to "Research tasks", "item_count" to "Item snapshots",
-        "egg" to "Eggs", "medal" to "Medals", "gym_badge" to "Gym badges", "route" to "Routes", "battle" to "Battles",
-        "raid" to "Raids", "sticker" to "Stickers", "postcard" to "Postcards", "pokemon" to "Pokémon",
-    )
-    Column(modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState())) {
-        Text("Saved on this phone", style = MaterialTheme.typography.headlineSmall)
-        Text(
-            "Everything here comes from your own screen and never leaves the phone.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Spacer(Modifier.padding(6.dp))
-        counts.forEach { (t, n) ->
-            KV(names[t] ?: t, n.toString())
-            HorizontalDivider(Modifier.padding(vertical = 6.dp))
-        }
-        Text(
-            "Trackers fill in as OverPoke learns to read each screen (screen reading for details comes next).",
-            style = MaterialTheme.typography.bodySmall,
-        )
-    }
-}
-
-@Composable
 fun CaptureScreen(modifier: Modifier) {
     val ctx = LocalContext.current
     val activity = ctx as ComponentActivity

@@ -1,0 +1,189 @@
+package app.overpoke.data
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Saves tracker facts (from the Rust screen readers) into the local database. */
+object FactsStore {
+
+    /** Returns how many facts were saved (for the overlay bubble). */
+    fun save(ctx: Context, facts: JSONArray): Int {
+        if (facts.length() == 0) return 0
+        val db = Db.get(ctx).writableDatabase
+        val now = System.currentTimeMillis()
+        val eggs = mutableListOf<JSONObject>()
+        db.beginTransaction()
+        try {
+            for (i in 0 until facts.length()) {
+                val f = facts.getJSONObject(i)
+                when (f.getString("kind")) {
+                    "counter" -> counter(db, f.getString("key"), f.getInt("value"), f.optIntOrNull("max"), now)
+                    "tag" -> counter(db, "tag:" + f.getString("tag"), f.getInt("count"), null, now)
+                    "stat" -> db.insertWithOnConflict("trainer_stat", null, ContentValues().apply {
+                        put("key", f.getString("key")); put("value", f.getString("value")); put("at", now)
+                    }, SQLiteDatabase.CONFLICT_REPLACE)
+                    "item" -> db.insertWithOnConflict("item_count", null, ContentValues().apply {
+                        // One snapshot per minute is plenty for usage graphs.
+                        put("at", now / 60_000 * 60_000); put("item", f.getString("name")); put("count", f.getInt("count"))
+                    }, SQLiteDatabase.CONFLICT_REPLACE)
+                    "friend" -> friend(db, f.getString("name"), now, ContentValues().apply {
+                        f.optStringOrNull("nickname")?.let { put("nickname", it) }
+                        f.optStringOrNull("status")?.let { put("status", it) }
+                        put("gift_waiting", f.optBoolean("giftWaiting"))
+                    })
+                    "friendProfile" -> {
+                        val id = friend(db, f.getString("name"), now, ContentValues().apply {
+                            f.optStringOrNull("nickname")?.let { put("nickname", it) }
+                            f.optIntOrNull("level")?.let { put("level", it) }
+                            if (!f.isNull("xp")) put("xp", f.getLong("xp"))
+                        })
+                        if (f.optBoolean("giftSent")) giftSent(db, id, now)
+                    }
+                    "giftOpened" -> giftOpened(db, f, now)
+                    "egg" -> eggs += f
+                    "eggDetail" -> eggDetail(db, f, now)
+                }
+            }
+            if (eggs.isNotEmpty()) eggGrid(db, eggs, now)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return facts.length()
+    }
+
+    private fun counter(db: SQLiteDatabase, key: String, value: Int, max: Int?, now: Long) {
+        db.insertWithOnConflict("counter", null, ContentValues().apply {
+            put("key", key); put("value", value); max?.let { put("max", it) }; put("at", now)
+        }, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    /** Upsert a friend by trainer name; returns the row id. */
+    private fun friend(db: SQLiteDatabase, name: String, now: Long, cv: ContentValues): Long {
+        cv.put("last_seen", now)
+        cv.putNull("gone_at")
+        val id = findFriend(db, name)
+        if (id != null) {
+            // Trainer names are ASCII letters/digits: a clean reading replaces a garbled one.
+            val stored = db.rawQuery("SELECT trainer_name FROM friend WHERE id = ?", arrayOf(id.toString()))
+                .use { c -> if (c.moveToFirst()) c.getString(0) else name }
+            if (stored != name && isClean(name) && !isClean(stored)) cv.put("trainer_name", name)
+            db.updateWithOnConflict("friend", cv, "id = ?", arrayOf(id.toString()), SQLiteDatabase.CONFLICT_IGNORE)
+            return id
+        }
+        cv.put("trainer_name", name)
+        cv.put("first_seen", now)
+        // The "friends since" date is only known approximately: the first day OverPoke saw them.
+        cv.put("friends_since", java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(now)))
+        return db.insertOrThrow("friend", null, cv)
+    }
+
+    /**
+     * Trainer names are unique, but OCR misreads a character now and then ("Trainer8x" vs
+     * "Trainer8×"). Exact match first, then the closest name within a small edit distance.
+     */
+    private fun findFriend(db: SQLiteDatabase, name: String): Long? {
+        db.rawQuery("SELECT id FROM friend WHERE trainer_name = ?", arrayOf(name)).use { c ->
+            if (c.moveToFirst()) return c.getLong(0)
+        }
+        val key = norm(name)
+        val allowed = if (key.length >= 8) 2 else 1
+        return db.rawQuery("SELECT id, trainer_name FROM friend", null).use { c ->
+            var best: Pair<Long, Int>? = null
+            while (c.moveToNext()) {
+                val d = editDistance(key, norm(c.getString(1)), allowed)
+                if (d <= allowed && (best == null || d < best.second)) best = c.getLong(0) to d
+            }
+            best?.first
+        }
+    }
+
+    private fun isClean(s: String) = s.isNotEmpty() && s.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }
+
+    private fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+
+    /** Levenshtein distance, giving up early once it exceeds `limit`. */
+    private fun editDistance(a: String, b: String, limit: Int): Int {
+        if (kotlin.math.abs(a.length - b.length) > limit) return limit + 1
+        var prev = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val cur = IntArray(b.length + 1).also { it[0] = i }
+            var rowMin = cur[0]
+            for (j in 1..b.length) {
+                cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+                rowMin = minOf(rowMin, cur[j])
+            }
+            if (rowMin > limit) return limit + 1
+            prev = cur
+        }
+        return prev[b.length]
+    }
+
+    private fun giftSent(db: SQLiteDatabase, friendId: Long, now: Long) {
+        // The toast stays visible for a few seconds: count one gift per friend per hour at most.
+        val recent = db.rawQuery(
+            "SELECT 1 FROM gift WHERE friend_id = ? AND direction = 'sent' AND at > ?",
+            arrayOf(friendId.toString(), (now - 3_600_000).toString()),
+        ).use { it.moveToFirst() }
+        if (recent) return
+        db.insert("gift", null, ContentValues().apply { put("friend_id", friendId); put("direction", "sent"); put("at", now) })
+        db.update("friend", ContentValues().apply { put("last_gift_sent", now) }, "id = ?", arrayOf(friendId.toString()))
+    }
+
+    private fun giftOpened(db: SQLiteDatabase, f: JSONObject, now: Long) {
+        val sender = f.getString("sender")
+        val stop = f.getString("stop")
+        val id = friend(db, sender, now, ContentValues().apply { put("last_gift_received", now); put("gift_waiting", false) })
+        val dup = db.rawQuery(
+            "SELECT 1 FROM gift WHERE friend_id = ? AND direction = 'received' AND stop_name = ? AND at > ?",
+            arrayOf(id.toString(), stop, (now - 600_000).toString()),
+        ).use { it.moveToFirst() }
+        if (dup) return
+        db.insert("gift", null, ContentValues().apply {
+            put("friend_id", id); put("direction", "received"); put("at", now)
+            put("stop_name", stop); f.optStringOrNull("place")?.let { put("place", it) }
+        })
+        db.insert("postcard", null, ContentValues().apply {
+            put("stop_name", stop); f.optStringOrNull("place")?.let { put("place", it) }
+            put("sender", sender); put("first_seen", now)
+        })
+    }
+
+    /** The egg grid is a complete list: replace the current set. */
+    private fun eggGrid(db: SQLiteDatabase, eggs: List<JSONObject>, now: Long) {
+        // Keep "received" info for eggs that are still there (matched by distance + progress order).
+        val old = db.rawQuery(
+            "SELECT km, received_place, received_date FROM egg WHERE gone_at IS NULL AND received_place IS NOT NULL", null,
+        ).use { c -> buildList { while (c.moveToNext()) add(Triple(c.getInt(0), c.getString(1), c.getString(2))) } }.toMutableList()
+        db.update("egg", ContentValues().apply { put("gone_at", now) }, "gone_at IS NULL", null)
+        for (e in eggs) {
+            val km = e.getInt("km")
+            val keep = old.firstOrNull { it.first == km }?.also { old.remove(it) }
+            db.insert("egg", null, ContentValues().apply {
+                put("km", km); put("walked", e.getDouble("walked"))
+                keep?.let { put("received_place", it.second); put("received_date", it.third) }
+                put("first_seen", now); put("last_seen", now)
+            })
+        }
+    }
+
+    private fun eggDetail(db: SQLiteDatabase, f: JSONObject, now: Long) {
+        val place = f.optStringOrNull("place") ?: return
+        val km = f.getInt("km")
+        val id = db.rawQuery(
+            "SELECT id FROM egg WHERE gone_at IS NULL AND km = ? AND (received_place IS NULL OR received_place = ?) ORDER BY received_place IS NULL LIMIT 1",
+            arrayOf(km.toString(), place),
+        ).use { c -> if (c.moveToFirst()) c.getLong(0) else null }
+        val cv = ContentValues().apply {
+            put("received_place", place); f.optStringOrNull("date")?.let { put("received_date", it) }; put("last_seen", now)
+        }
+        if (id != null) db.update("egg", cv, "id = ?", arrayOf(id.toString()))
+        else db.insert("egg", null, cv.apply { put("km", km); put("walked", f.getDouble("walked")); put("first_seen", now) })
+    }
+}
+
+fun JSONObject.optStringOrNull(k: String): String? = if (isNull(k)) null else optString(k)
+fun JSONObject.optIntOrNull(k: String): Int? = if (isNull(k)) null else optInt(k)

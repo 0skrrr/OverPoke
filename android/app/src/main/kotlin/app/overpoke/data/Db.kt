@@ -30,6 +30,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
         // Step-by-step migrations. Never drop user data.
         if (oldVersion < 2) exec(db, MIGRATION_2)
         if (oldVersion < 3) exec(db, MIGRATION_3)
+        if (oldVersion < 4) exec(db, MIGRATION_4)
     }
 
     private fun exec(db: SQLiteDatabase, sql: String) =
@@ -44,7 +45,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
     }
 
     companion object {
-        private const val VERSION = 3
+        private const val VERSION = 4
 
         /** v2: detail-page scans — fingerprint (weight/height) and IV ambiguity. */
         private val MIGRATION_2 = """
@@ -58,6 +59,14 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
         private val MIGRATION_3 = """
             ALTER TABLE pokemon ADD COLUMN iv_min_pct REAL;
             ALTER TABLE pokemon ADD COLUMN iv_max_pct REAL
+        """.trimIndent()
+
+        /** v4: tracker screens — friend status, trainer stats. */
+        private val MIGRATION_4 = """
+            ALTER TABLE friend ADD COLUMN status TEXT;
+            ALTER TABLE friend ADD COLUMN gift_waiting INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE friend ADD COLUMN xp INTEGER;
+            CREATE TABLE trainer_stat (key TEXT PRIMARY KEY, value TEXT NOT NULL, at INTEGER NOT NULL)
         """.trimIndent()
 
         @Volatile private var instance: Db? = null

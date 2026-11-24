@@ -170,3 +170,10 @@ pub extern "system" fn Java_app_overpoke_core_NativeCore_scanScreen(
     };
     ret(&env, query::scan_screen(&ocr, px))
 }
+
+#[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_scanFacts(mut env: JNIEnv, _c: JClass, label: JString, ocr: JString) -> jstring {
+    let label = arg(&mut env, &label);
+    let ocr = arg(&mut env, &ocr);
+    ret(&env, query::scan_facts(&label, &ocr))
+}
