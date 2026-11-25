@@ -56,7 +56,11 @@ object TagSync {
             .minByOrNull { it.second }?.first
     }
 
-    fun canonical(db: SQLiteDatabase, name: String): String = match(db, name.trim()) ?: name.trim()
+    fun canonical(db: SQLiteDatabase, name: String): String {
+        // Stray OCR punctuation at the edges ("XXL)" → "XXL").
+        val t = name.trim().trim { !it.isLetterOrDigit() }.ifEmpty { name.trim() }
+        return match(db, t) ?: t
+    }
 
     /** "Favorites" sits in the Tags tab like a tag, but it is the ★ toggle (the `favorite` column). */
     fun isFavorites(name: String) = Fuzzy.norm(name.trim().removePrefix("#")) in setOf("favorites", "favourites", "favorite", "favourite")

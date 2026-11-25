@@ -256,13 +256,17 @@ class CaptureService : Service() {
     }
 
     /**
-     * The appraisal bars fill up as an animation: a read taken while the screen still moves may
-     * see them half full. Such a read only counts once the next read shows the same bars; a read
-     * of a still screen counts at once.
+     * The appraisal bars fill up together as an animation, so a read taken mid-way shows three
+     * equal bars ([4,4,4], [11,11,11]). Those only count once the next read agrees; anything else
+     * counts at once, because half-filled bars essentially never fit the Pokémon's CP and HP (its
+     * level is pinned by the stardust cost) and the IV solver rejects them. Waiting for a still
+     * screen instead failed on lucky Pokémon (the sparkles never stop) and quick taps.
      */
     private fun barsStillFilling(json: String, stable: Boolean): Boolean {
-        val bars = org.json.JSONObject(json).optJSONArray("appraisal")?.toString() ?: run { unconfirmedBars = null; return false }
-        if (stable || bars == unconfirmedBars) { unconfirmedBars = null; return false }
+        val arr = org.json.JSONObject(json).optJSONArray("appraisal") ?: run { unconfirmedBars = null; return false }
+        val bars = arr.toString()
+        val allEqual = arr.length() == 3 && arr.getInt(0) == arr.getInt(1) && arr.getInt(1) == arr.getInt(2)
+        if (stable || !allEqual || bars == unconfirmedBars) { unconfirmedBars = null; return false }
         unconfirmedBars = bars
         scanPendingSince = SystemClock.uptimeMillis()  // read again right away
         return true

@@ -131,6 +131,13 @@ fn main() -> ExitCode {
                 None => println!("UNRESOLVED"),
             }
         }),
+        Some("bars") if args.len() == 4 => image::open(&args[2]).map_err(|e| e.to_string()).and_then(|img| {
+            let img = img.to_rgba8();
+            let (w, h) = img.dimensions();
+            let lines = overpoke_core::detail::parse_lines(&std::fs::read_to_string(&args[3]).map_err(|e| e.to_string())?);
+            println!("{:?}", overpoke_core::appraisal::read_bars(img.as_raw(), w as usize, h as usize, w as usize * 4, 4, &lines));
+            Ok(())
+        }),
         Some("tier") if args.len() == 4 => image::open(&args[2]).map_err(|e| e.to_string()).and_then(|img| {
             let img = img.to_rgba8();
             let (w, h) = img.dimensions();
@@ -144,7 +151,18 @@ fn main() -> ExitCode {
             println!("types {:?} weight {:?} height {:?} candy {:?}", p.types, p.weight, p.height, p.candy);
             let g = overpoke_core::gamedata::embedded().unwrap();
             let hint = overpoke_core::appraisal::read_caught(&lines).map(|c| c.species);
-            let r = overpoke_core::detail::resolve_prefer(g, &lines, None, hint.as_deref(), args.get(3).map(|s| s.as_str()));
+            let prefer = args.get(3).map(|s| s.as_str()).filter(|s| !s.is_empty() && *s != "-");
+            let ivs = args.get(4).and_then(|v| {
+                let n: Vec<u8> = v.split(',').filter_map(|x| x.parse().ok()).collect();
+                (n.len() == 3).then(|| [n[0], n[1], n[2]])
+            });
+            let r = overpoke_core::detail::resolve_prefer(g, &lines, ivs, hint.as_deref(), prefer);
+            if let Some(s) = &r {
+                println!("cp {:?} hp {:?} stardust {:?} lucky {}", s.page.cp, s.page.hp_max, s.page.stardust_cost, s.page.lucky);
+                for c in s.candidates.iter().take(12) {
+                    println!("  L{} {}/{}/{}", overpoke_core::ivcalc::level_of(c.level_idx), c.iv.atk, c.iv.def, c.iv.sta);
+                }
+            }
             println!("{:?}", r.map(|s| (s.species.id.clone(), s.candidates.len())));
         }),
         Some("content") if args.len() == 3 => std::fs::read_to_string(&args[2]).map_err(|e| e.to_string()).map(|t| {
