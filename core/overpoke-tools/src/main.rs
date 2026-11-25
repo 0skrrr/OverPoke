@@ -66,9 +66,16 @@ fn extend(bin: &str, labels_path: &str, dir: &str) -> Result<(), String> {
     let new = load(labels_path, dir)?;
     let mut labels = old.labels.clone();
     let mut templates: Vec<(u16, Thumb)> = (0..old.len()).map(|i| { let (l, t) = old.template(i); (l, *t) }).collect();
+    let mut skipped = 0;
     for i in 0..new.len() {
         let (l, t) = new.template(i);
         let name = &new.labels[l as usize];
+        // Near-identical examples of the same screen add size, not knowledge.
+        let dup = templates.iter().any(|(el, et)| labels[*el as usize] == *name && overpoke_core::thumb::distance(et, t) <= 2);
+        if dup {
+            skipped += 1;
+            continue;
+        }
         let id = match labels.iter().position(|x| x == name) {
             Some(p) => p as u16,
             None => {
@@ -80,7 +87,7 @@ fn extend(bin: &str, labels_path: &str, dir: &str) -> Result<(), String> {
     }
     let c = Classifier::new(labels, templates);
     std::fs::write(bin, c.to_bytes()).map_err(|e| e.to_string())?;
-    println!("{} → {} templates, {} labels", old.len(), c.len(), c.labels.len());
+    println!("{} → {} templates ({skipped} near-duplicates skipped), {} labels", old.len(), c.len(), c.labels.len());
     Ok(())
 }
 
