@@ -242,6 +242,15 @@ pub fn scan_facts(label: &str, ocr: &str) -> String {
                 json!({ "kind": "eggDetail", "walked": walked, "km": km, "place": received_place, "date": received_date })
             }
             Fact::TrainerStat { key, value } => json!({ "kind": "stat", "key": key, "value": value }),
+            Fact::GridCard { cp, name } => {
+                // Resolve the species when the card shows a species name (not a nickname).
+                let sp = overpoke_core::gamedata::embedded().and_then(|g| {
+                    g.species_by_name(&name).into_iter().find(|s| {
+                        !s.has(overpoke_core::gamedata::tag::SHADOW) && !s.has(overpoke_core::gamedata::tag::MEGA)
+                    })
+                });
+                json!({ "kind": "gridCard", "cp": cp, "name": name, "speciesId": sp.map(|s| s.id.clone()) })
+            }
             Fact::Weather { condition, boosted } => json!({ "kind": "weather", "condition": condition, "boosted": boosted }),
         })
         .collect();

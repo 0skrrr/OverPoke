@@ -97,7 +97,7 @@ fun CollectionScreen(modifier: Modifier) {
                     val ivText = when {
                         r.exact && r.iv != null -> "${r.iv}  ${r.percent}%"
                         r.minPct != null -> "${r.minPct}–${r.maxPct}% · ${r.options} options"
-                        else -> null
+                        else -> "IVs: open its details"
                     }
                     ivText?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }

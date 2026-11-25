@@ -43,6 +43,7 @@ object FactsStore {
                         if (f.optBoolean("giftSent")) giftSent(db, id, now)
                     }
                     "giftOpened" -> giftOpened(db, f, now)
+                    "gridCard" -> gridCard(db, f, now)
                     "egg" -> eggs += f
                     "eggDetail" -> eggDetail(db, f, now)
                 }
@@ -150,6 +151,30 @@ object FactsStore {
             put("stop_name", stop); f.optStringOrNull("place")?.let { put("place", it) }
             put("sender", sender); put("first_seen", now)
         })
+    }
+
+    /**
+     * A storage-grid card. Cards showing a species name are saved by species + CP (IVs come later,
+     * when the detail page is opened). Nicknamed cards only refresh a Pokémon already known by
+     * nickname + CP, because the species can't be read from a nickname.
+     */
+    private fun gridCard(db: SQLiteDatabase, f: JSONObject, now: Long) {
+        val cp = f.getInt("cp").toString()
+        val species = f.optStringOrNull("speciesId")
+        val id = if (species != null) {
+            db.rawQuery("SELECT id FROM pokemon WHERE species_id = ? AND cp = ? AND gone_at IS NULL LIMIT 1", arrayOf(species, cp))
+                .use { c -> if (c.moveToFirst()) c.getLong(0) else null }
+        } else {
+            db.rawQuery("SELECT id FROM pokemon WHERE nickname = ? AND cp = ? AND gone_at IS NULL LIMIT 1", arrayOf(f.getString("name"), cp))
+                .use { c -> if (c.moveToFirst()) c.getLong(0) else null }
+        }
+        if (id != null) {
+            db.update("pokemon", ContentValues().apply { put("last_seen", now) }, "id = ?", arrayOf(id.toString()))
+        } else if (species != null) {
+            db.insert("pokemon", null, ContentValues().apply {
+                put("species_id", species); put("cp", f.getInt("cp")); put("first_seen", now); put("last_seen", now)
+            })
+        }
     }
 
     /** The egg grid is a complete list: replace the current set. */

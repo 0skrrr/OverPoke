@@ -21,6 +21,8 @@ pub enum Fact {
     EggDetail { walked: f32, km: u32, received_place: Option<String>, received_date: Option<String> },
     /// Profile totals ("Pokémon Caught" → "7,562").
     TrainerStat { key: String, value: String },
+    /// One card in the Pokémon storage grid: CP and the name shown (species or nickname).
+    GridCard { cp: u32, name: String },
     /// Weather screen: condition and the types it boosts.
     Weather { condition: String, boosted: Vec<String> },
 }
@@ -266,6 +268,30 @@ pub fn weather(lines: &[Line]) -> Vec<Fact> {
     vec![Fact::Weather { condition, boosted }]
 }
 
+/// Storage grid cards: "CP 535" with the name about one card-row-third below it.
+pub fn storage_grid(lines: &[Line]) -> Vec<Fact> {
+    let mut out = Vec::new();
+    for c in lines.iter().filter(|l| l.t > 0.17) {
+        let compact: String = c.text.to_uppercase().chars().filter(|ch| !ch.is_whitespace()).collect();
+        let Some(rest) = compact.strip_prefix("CP") else { continue };
+        let Ok(cp) = rest.parse::<u32>() else { continue };
+        if !(10..=10000).contains(&cp) {
+            continue;
+        }
+        let name = lines
+            .iter()
+            .filter(|n| n.t > c.b && n.t < c.b + 0.12 && (n.cx() - c.cx()).abs() < 0.1 && n.b < 0.985)
+            .min_by(|a, b| a.t.total_cmp(&b.t));
+        if let Some(n) = name {
+            let t = n.text.trim().trim_start_matches(|ch: char| !ch.is_alphanumeric()).trim().to_string();
+            if !t.is_empty() && !t.to_uppercase().starts_with("CP") {
+                out.push(Fact::GridCard { cp, name: t });
+            }
+        }
+    }
+    out
+}
+
 /// All facts for a screen label (from the classifier).
 pub fn read(label: &str, lines: &[Line]) -> Vec<Fact> {
     let mut out = counters(lines);
@@ -279,6 +305,7 @@ pub fn read(label: &str, lines: &[Line]) -> Vec<Fact> {
         "egg_detail" => egg_detail(lines),
         "profile_me" => profile_me(lines),
         "weather" => weather(lines),
+        "storage_grid" => storage_grid(lines),
         _ => vec![],
     });
     out

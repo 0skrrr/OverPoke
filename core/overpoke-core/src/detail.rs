@@ -144,6 +144,8 @@ pub fn read_page(lines: &[Line]) -> DetailPage {
             p.tags = lines
                 .iter()
                 .filter(|l| l.t > hl.b && l.b < wl.t && l.cx() > 0.15 && l.cx() < 0.85)
+                // Size badges and record banners sit in the same band but aren't tags.
+                .filter(|l| !matches!(l.upper().trim(), "NEW RECORD" | "XXS" | "XS" | "XL" | "XXL") && !l.upper().contains("LUCKY POK"))
                 .map(|l| l.text.clone())
                 .collect();
         }

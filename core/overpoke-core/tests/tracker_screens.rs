@@ -95,3 +95,21 @@ fn trainer_profile() {
 fn weather_boosts() {
     assert_eq!(facts("weather"), vec![Fact::Weather { condition: "Partly Cloudy".into(), boosted: vec!["normal".into(), "rock".into()] }]);
 }
+
+#[test]
+fn storage_grid_cards() {
+    let p = format!("{}/tests/fixtures/screen_storage_recent.txt", env!("CARGO_MANIFEST_DIR"));
+    let f = read("storage_grid", &parse_lines(&std::fs::read_to_string(p).unwrap()));
+    let cards: Vec<(u32, String)> = f
+        .iter()
+        .filter_map(|x| match x {
+            Fact::GridCard { cp, name } => Some((*cp, name.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cards[0], (535, "Baltoy".into()));
+    assert!(cards.contains(&(450, "Gible".into())), "{cards:?}");
+    assert!(cards.contains(&(533, "Froakie".into())));
+    assert!(cards.contains(&(373, "Jigglypuff".into())));
+    assert_eq!(cards.len(), 15);
+}

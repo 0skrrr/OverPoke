@@ -106,6 +106,9 @@ object PokemonStore {
             one("SELECT id, cp FROM pokemon WHERE species_id = ? AND weight = ? AND height = ?", arrayOf(species, weight, height))
                 ?.let { return it }
         }
+        // A card first seen in the storage grid (species + CP, no fingerprint yet): upgrade it.
+        one("SELECT id, cp FROM pokemon WHERE species_id = ? AND cp = ? AND weight IS NULL AND gone_at IS NULL LIMIT 1", arrayOf(species, cp.toString()))
+            ?.let { return it }
         val recent = System.currentTimeMillis() - RECENT_MS
         return one(
             "SELECT id, cp FROM pokemon WHERE species_id = ? AND cp = ? AND hp = ? AND last_seen > ? " +
