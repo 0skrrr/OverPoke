@@ -123,6 +123,7 @@ class CaptureService : Service() {
     private fun onFrame(r: ImageReader) {
         val image = r.acquireLatestImage() ?: return
         image.use {
+            if (ownScreenVisible) return
             val now = SystemClock.uptimeMillis()
             if (now - lastAnalysis < minIntervalMs) return
             lastAnalysis = now
@@ -478,6 +479,9 @@ class CaptureService : Service() {
         private const val IDLE_INTERVAL_MS = 800L
         private const val UNKNOWN_SAVE_GAP_MS = 5000L
         private const val AUDIT_INTERVAL_MS = 2000L
+        /** Set by MainActivity while OverPoke's own screen is in front. */
+        @Volatile var ownScreenVisible = false
+
         private const val DETAIL = "pokemon_detail"
         private const val APPRAISAL = "appraisal"
         private const val ENCOUNTER = "encounter"

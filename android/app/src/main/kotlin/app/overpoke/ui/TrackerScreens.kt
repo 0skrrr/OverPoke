@@ -234,7 +234,11 @@ fun CaptureScreen(modifier: Modifier) {
         Button(onClick = {
             if (!Settings.canDrawOverlays(ctx)) {
                 ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")))
-            } else launcher.launch(MainActivity.captureIntent(activity))
+            } else {
+                // A capture that's still running would record Android's "share" picker: stop it first.
+                MainActivity.stopCapture(activity)
+                launcher.launch(MainActivity.captureIntent(activity))
+            }
         }, Modifier.fillMaxWidth()) { Text(if (Settings.canDrawOverlays(ctx)) "Start OverPoke" else "Allow overlay first") }
         OutlinedButton(onClick = { MainActivity.stopCapture(activity) }, Modifier.fillMaxWidth()) { Text("Stop") }
 

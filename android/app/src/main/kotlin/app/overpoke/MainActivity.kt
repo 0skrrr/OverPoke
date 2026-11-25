@@ -24,6 +24,18 @@ class MainActivity : ComponentActivity() {
         setContent { OverPokeApp() }
     }
 
+    // While OverPoke's own screen is open the capture (if the whole screen is shared) would see
+    // OverPoke itself: skip those frames entirely (no reading, no audit pictures).
+    override fun onResume() {
+        super.onResume()
+        CaptureService.ownScreenVisible = true
+    }
+
+    override fun onPause() {
+        CaptureService.ownScreenVisible = false
+        super.onPause()
+    }
+
     companion object {
         fun captureIntent(activity: ComponentActivity): Intent =
             activity.getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent()
