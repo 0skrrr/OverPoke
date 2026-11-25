@@ -160,6 +160,7 @@ fun SpeciesScreen(id: String, modifier: Modifier, open: (String) -> Unit) {
                 }
             }
         }
+        item { RaidPlanner(id, d.getJSONArray("tags").strings().any { it == "legendary" || it == "mythical" }) }
         item { IvCalculator(id) }
         item { MovesSection("Fast moves", d.getJSONArray("fast"), d.getJSONArray("elite").strings()) }
         item { MovesSection("Charged moves", d.getJSONArray("charged"), d.getJSONArray("elite").strings()) }

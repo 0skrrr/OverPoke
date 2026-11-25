@@ -204,9 +204,13 @@ class CaptureService : Service() {
                     saved.alreadyNamed -> "● ${saved.summary}  ✓ named"
                     Prefs.copyNames(this) -> {
                         // Only the clipboard: the user pastes the name themselves (rules: no input).
-                        if (name != lastCopied) copyToClipboard(name)
+                        if (name != lastCopied) {
+                            val ok = copyToClipboard(name)
+                            notifyName(name, saved.purposeName ?: "")
+                            ActivityLog.add(if (ok) "✂ copied $name (${saved.purposeName})" else "✂ copy blocked, use the notification: $name")
+                        }
                         lastCopied = name
-                        "● ${saved.summary}\n✂ $name copied (${saved.purposeName}): paste as nickname"
+                        "● ${saved.summary}\n✂ $name (${saved.purposeName}): paste as nickname"
                     }
                     else -> "● ${saved.summary}  ✓ saved · name $name"
                 }
@@ -217,12 +221,40 @@ class CaptureService : Service() {
         } finally {
             bmp.recycle()
         }
+        ActivityLog.add(summary.removePrefix("● ").replace("\n", " · "))
         main.post { bubble?.text = summary }
     }
 
-    private fun copyToClipboard(text: String) {
+    /** Returns false if Android refused (some versions limit background clipboard access). */
+    private fun copyToClipboard(text: String): Boolean = try {
         val cm = getSystemService(android.content.ClipboardManager::class.java)
         cm.setPrimaryClip(android.content.ClipData.newPlainText("OverPoke nickname", text))
+        cm.primaryClip?.getItemAt(0)?.text?.toString().let { it == null || it == text }
+    } catch (e: Exception) {
+        android.util.Log.w("OverPoke", "clipboard copy failed", e)
+        false
+    }
+
+    /** "Nickname ready" notification: tapping it copies the name via [app.overpoke.CopyActivity]. */
+    private fun notifyName(name: String, purpose: String) {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(NAMES_CHANNEL, "Nickname suggestions", NotificationManager.IMPORTANCE_DEFAULT))
+        val tap = PendingIntent.getActivity(
+            this, name.hashCode(),
+            Intent(this, app.overpoke.CopyActivity::class.java).putExtra(app.overpoke.CopyActivity.EXTRA_TEXT, name)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        nm.notify(
+            NAME_NOTIFICATION_ID,
+            Notification.Builder(this, NAMES_CHANNEL)
+                .setSmallIcon(android.R.drawable.ic_menu_edit)
+                .setContentTitle("Nickname ready: $name")
+                .setContentText("$purpose · tap to copy, then paste it as the nickname")
+                .setContentIntent(tap)
+                .setAutoCancel(true)
+                .build(),
+        )
     }
 
     private fun scanEncounter(image: android.media.Image, now: Long) {
@@ -247,6 +279,7 @@ class CaptureService : Service() {
         } finally {
             bmp.recycle()
         }
+        ActivityLog.add(summary.removePrefix("● ").replace("\n", " · "))
         main.post { bubble?.text = summary }
     }
 
@@ -270,6 +303,7 @@ class CaptureService : Service() {
         } finally {
             bmp.recycle()
         }
+        ActivityLog.add(summary.removePrefix("● ").replace("\n", " · "))
         main.post { bubble?.text = summary }
     }
 
@@ -346,6 +380,8 @@ class CaptureService : Service() {
         const val ACTION_STOP = "app.overpoke.STOP"
         private const val CHANNEL = "capture"
         private const val NOTIFICATION_ID = 1
+        private const val NAME_NOTIFICATION_ID = 2
+        private const val NAMES_CHANNEL = "names"
         private const val ACTIVE_INTERVAL_MS = 250L
         private const val IDLE_INTERVAL_MS = 2000L
         private const val UNKNOWN_SAVE_GAP_MS = 5000L

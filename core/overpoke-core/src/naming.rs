@@ -81,7 +81,8 @@ pub mod flag {
     pub const SHINY: u32 = 8;
     pub const EVENT: u32 = 16;
 
-    pub(super) const LETTERS: [(u32, char); 5] = [(SHINY, 'S'), (LUCKY, 'L'), (SHADOW, 'D'), (PURIFIED, 'U'), (EVENT, 'E')];
+    /// Order when not all fit: Shiny, Event, Shadow, Lucky, pUrified.
+    pub(super) const LETTERS: [(u32, char); 5] = [(SHINY, 'S'), (EVENT, 'E'), (SHADOW, 'D'), (LUCKY, 'L'), (PURIFIED, 'U')];
 }
 
 #[derive(Clone, Copy, Debug)]

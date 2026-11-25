@@ -182,7 +182,9 @@ private fun Eggs() {
         items(rows.size) { i ->
             val r = rows[i]
             Column(Modifier.padding(vertical = 8.dp)) {
-                Text("${r[0]} km egg · ${r[1]} km walked", fontWeight = FontWeight.SemiBold)
+                // Rounded up to 0.1 km, so a nearly hatched egg never reads as less than it is.
+                val walked = kotlin.math.ceil((r[1]?.toDouble() ?: 0.0) * 10 - 1e-9) / 10
+                Text("${r[0]} km egg · %.1f km walked".format(walked), fontWeight = FontWeight.SemiBold)
                 if (r[2] != null) Text("Received in ${r[2]}" + (r[3]?.let { " on $it" } ?: ""), style = MaterialTheme.typography.bodySmall)
             }
             HorizontalDivider()

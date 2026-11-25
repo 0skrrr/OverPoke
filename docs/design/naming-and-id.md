@@ -18,7 +18,7 @@ purpose  ID    IVs  check info (≤3)
 | ID | 3–5 | OverPoke ID, Crockford base32 (no I L O U), 32,768 IDs |
 | IVs | 6–8 | Attack / Defense / HP in hex: 0–9, A=10, B=11, C=12, D=13, E=14, F=15 |
 | Check | 9 | Position-weighted checksum of purpose + ID + IVs (Crockford). A misread name is rejected, never matched to the wrong Pokémon |
-| Info | 10–12 | PvP: best rank `G3` / `U41` · Raid/Transfer/Undecided: IV % + flag · Hundo/Collection: flags S shiny, L lucky, D shadow, U purified, E event |
+| Info | 10–12 | PvP: best rank `G3` / `U41` · Raid/Transfer/Undecided: IV % + flag · Hundo/Collection: flags in the order S shiny, E event, D shadow, L lucky, U purified |
 
 Examples (from the tests): `RRCWQFDET93L` (15/13/14 raid, 93%, lucky) · `PP0010FF2G3` (0/15/15, Great League #3) · `HH01AFFFBS` (shiny hundo) · `XXY8R257K31` (transfer, 31%).
 

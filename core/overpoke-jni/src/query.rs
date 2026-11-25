@@ -311,3 +311,56 @@ pub fn suggest_name(atk: u8, def: u8, sta: u8, great: i32, ultra: i32, flags: u3
     let p = purpose.chars().next().and_then(Purpose::from_letter).unwrap_or_else(|| naming::auto_purpose(&input));
     json!({ "name": naming::build(p, &input), "purpose": p.letter().to_string(), "purposeName": p.name() }).to_string()
 }
+
+/// Best raid counters from the user's Pokémon. `tier`: 1, 3, 5, 6 = mega, 7 = legendary mega.
+/// `owned`: JSON array of {id, species, cp, iv: [a,d,s] | null, level | null, fast | null, charged: [..], shadow}.
+pub fn raid_counters(boss_id: &str, tier: i32, weather_types: &str, owned: &str, n: usize) -> String {
+    use overpoke_core::damage::RaidTier;
+    use overpoke_core::raid::{self, Owned};
+    let Some(g) = gd() else { return "[]".into() };
+    let Some(boss) = g.species(boss_id) else { return "[]".into() };
+    let tier = match tier {
+        1 => RaidTier::One,
+        3 => RaidTier::Three,
+        6 => RaidTier::Mega,
+        7 => RaidTier::MegaLegendary,
+        _ => RaidTier::Five,
+    };
+    let weather: Vec<u8> = weather_types.split(',').filter_map(types::by_name).collect();
+    let list: Vec<Value> = serde_json::from_str(owned).unwrap_or_default();
+    let mine: Vec<Owned> = list
+        .iter()
+        .filter_map(|o| {
+            let iv = o["iv"].as_array().filter(|a| a.len() == 3).map(|a| Ivs {
+                atk: a[0].as_u64().unwrap_or(0) as u8,
+                def: a[1].as_u64().unwrap_or(0) as u8,
+                sta: a[2].as_u64().unwrap_or(0) as u8,
+            });
+            Some(Owned {
+                id: o["id"].as_i64()?,
+                species_id: o["species"].as_str()?.to_string(),
+                cp: o["cp"].as_u64()? as u32,
+                iv,
+                level_idx: o["level"].as_f64().map(|l| ivcalc::idx_of(l as f32)),
+                fast: o["fast"].as_str().map(String::from),
+                charged: o["charged"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
+                shadow: o["shadow"].as_bool().unwrap_or(false),
+            })
+        })
+        .collect();
+    let picks = raid::best_counters(g, boss, tier, &mine, &weather, n);
+    Value::Array(
+        picks
+            .iter()
+            .map(|p| {
+                json!({
+                    "id": p.id, "speciesId": p.species.id, "speciesName": p.species.name, "cp": p.cp,
+                    "dps": p.dps, "tdo": p.tdo, "fast": p.fast.name, "charged": p.charged.name,
+                    "fastType": types::name(p.fast.typ), "chargedType": types::name(p.charged.typ),
+                    "assumedMoves": p.assumed_moves, "assumedStats": p.assumed_stats,
+                })
+            })
+            .collect(),
+    )
+    .to_string()
+}

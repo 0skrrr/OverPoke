@@ -218,3 +218,17 @@ pub extern "system" fn Java_app_overpoke_core_NativeCore_parseName(mut env: JNIE
         .unwrap_or_else(|| "null".into());
     ret(&env, out)
 }
+
+#[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_raidCounters(
+    mut env: JNIEnv,
+    _c: JClass,
+    boss: JString,
+    tier: jint,
+    weather: JString,
+    owned: JString,
+    n: jint,
+) -> jstring {
+    let (boss, weather, owned) = (arg(&mut env, &boss), arg(&mut env, &weather), arg(&mut env, &owned));
+    ret(&env, query::raid_counters(&boss, tier, &weather, &owned, n.clamp(1, 30) as usize))
+}

@@ -10,6 +10,7 @@ pub mod gamedata;
 pub mod ivcalc;
 pub mod naming;
 pub mod pokeid;
+pub mod raid;
 pub mod screens;
 pub mod thumb;
 pub mod types;

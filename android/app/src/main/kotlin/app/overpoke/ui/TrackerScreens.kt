@@ -7,6 +7,7 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -93,8 +94,17 @@ fun CollectionScreen(modifier: Modifier) {
                         r.species + (r.level?.takeIf { r.exact }?.let { " · L$it" } ?: "") + (r.tags?.let { " · $it" } ?: ""),
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    r.suggested?.takeIf { it != r.nickname }?.let {
-                        Text("Name: $it", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    r.suggested?.takeIf { it != r.nickname }?.let { name ->
+                        Text(
+                            "Name: $name  (tap to copy)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable {
+                                ctx.getSystemService(android.content.ClipboardManager::class.java)
+                                    .setPrimaryClip(android.content.ClipData.newPlainText("OverPoke nickname", name))
+                                android.widget.Toast.makeText(ctx, "Copied $name", android.widget.Toast.LENGTH_SHORT).show()
+                            },
+                        )
                     }
                 }
                 Column(horizontalAlignment = Alignment.End) {
@@ -132,6 +142,12 @@ fun CaptureScreen(modifier: Modifier) {
             } else launcher.launch(MainActivity.captureIntent(activity))
         }, Modifier.fillMaxWidth()) { Text(if (Settings.canDrawOverlays(ctx)) "Start OverPoke" else "Allow overlay first") }
         OutlinedButton(onClick = { MainActivity.stopCapture(activity) }, Modifier.fillMaxWidth()) { Text("Stop") }
+
+        Section("Activity") {
+            val log = remember { app.overpoke.capture.ActivityLog.recent(30) }
+            if (log.isEmpty()) Text("Nothing read yet in this session.", style = MaterialTheme.typography.bodySmall)
+            log.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+        }
 
         Section("Nicknames") {
             var copy by remember { mutableStateOf(Prefs.copyNames(ctx)) }
