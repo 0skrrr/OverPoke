@@ -68,7 +68,18 @@ object TagSync {
 
     // ---- tag lists ----
 
-    fun onTagList(db: SQLiteDatabase, raw: List<String>, sheet: Boolean, now: Long) {
+    /** A tag the user just confirmed deleting ("Are you sure you want to delete the X tag?"). */
+    private var deleteAsked: Pair<String, Long>? = null
+
+    fun onDeleteAsked(db: SQLiteDatabase, name: String, now: Long) {
+        val t = canonical(db, name)
+        deleteAsked = t to now
+    }
+
+    /** Marks the end of the list ("TIPS", "+ Add New Tag") in the neighbour check. */
+    private const val END = "\u0000end"
+
+    fun onTagList(db: SQLiteDatabase, raw: List<String>, sheet: Boolean, now: Long, end: Boolean = false) {
         if (now - lastListAt > NEW_VISIT_MS) visit++
         lastListAt = now
         val known = knownTags(db)
@@ -80,15 +91,18 @@ object TagSync {
             .use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }.toMutableList()
         val idx = { t: String -> order.indexOf(t) }
 
+        // The end of the list on screen counts as a neighbour too: a missing last tag is a gap.
+        if (end) order += END
+        val shown = if (end) visible + END else visible
         // Gaps between visible neighbours that are both known, in the stored order.
-        val knownVisible = visible.filter { idx(it) >= 0 }
+        val knownVisible = shown.filter { idx(it) >= 0 }
         var reordered = false
         for ((a, b) in knownVisible.zipWithNext()) {
             val ia = idx(a); val ib = idx(b)
             if (ib < ia) { reordered = true; continue }
             val missing = order.subList(ia + 1, ib).filter { it !in visible }
             if (missing.isEmpty()) continue
-            val newBetween = visible.subList(visible.indexOf(a) + 1, visible.indexOf(b)).filter { idx(it) < 0 }
+            val newBetween = shown.subList(shown.indexOf(a) + 1, shown.indexOf(b)).filter { idx(it) < 0 }
             val renameTo = if (missing.size == 1 && newBetween.size == 1) newBetween[0] else null
             for (t in missing) {
                 when (suspect(db, t, renameTo)) {
@@ -99,6 +113,7 @@ object TagSync {
             }
         }
 
+        order.remove(END)
         // Merge the visible list into the stored order.
         if (reordered) {
             // The user reordered tags: the visible run wins, hidden tags keep their place after it.
@@ -129,6 +144,15 @@ object TagSync {
     private enum class Outcome { Pending, Deleted, Renamed }
 
     private fun suspect(db: SQLiteDatabase, tag: String, renameTo: String?): Outcome {
+        // The user just deleted this one themselves: no need to wait for a second look.
+        deleteAsked?.let { (t, at) ->
+            if (t == tag && renameTo == null && System.currentTimeMillis() - at < 5 * 60_000L) {
+                deleteAsked = null
+                pending.remove(tag)
+                delete(db, tag, "deleted in Pokémon GO")
+                return Outcome.Deleted
+            }
+        }
         val p = pending[tag]
         if (p == null || p.renameTo != renameTo) {
             pending[tag] = Pending(visit, renameTo)

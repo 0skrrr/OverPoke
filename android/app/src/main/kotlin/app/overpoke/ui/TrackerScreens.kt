@@ -203,7 +203,7 @@ fun CollectionScreen(modifier: Modifier) {
                     }
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text("CP ${r.cp}", fontWeight = FontWeight.SemiBold)
+                    Text(if (r.cp > 0) "CP ${r.cp}" else "CP ?", fontWeight = FontWeight.SemiBold)
                     val ivText = when {
                         r.exact && r.ivA != null -> "${r.ivA}/${r.ivD}/${r.ivS}  ${r.pct}%"
                         r.minPct != null -> "${r.minPct}–${r.maxPct}% · ${r.options} options"

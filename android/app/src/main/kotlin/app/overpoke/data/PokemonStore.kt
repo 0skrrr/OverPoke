@@ -44,7 +44,8 @@ object PokemonStore {
         val cv = ContentValues().apply {
             put("species_id", species)
             put("nickname", scan.optString("nickname").takeIf { scan.has("nickname") && !scan.isNull("nickname") })
-            put("cp", scan.optInt("cp"))
+            // No CP when a big Pokémon is drawn over it: keep the stored one.
+            if (!scan.isNull("cp")) put("cp", scan.getInt("cp"))
             if (!scan.isNull("hpMax")) put("hp", scan.getInt("hpMax"))
             put("lucky", scan.optBoolean("lucky"))
             // ★ read from pixels; null = couldn't tell (keep what's known).
@@ -95,7 +96,7 @@ object PokemonStore {
             // An OverPoke nickname identifies the Pokémon exactly (if the species agrees).
             val existing = scannedOid?.let { byOid(db, it, species) }
                 ?: findExisting(db, species, weight, height, scan.optInt("cp"), scan.optInt("hpMax"))
-                ?: scan.str("nickname")?.let { nick ->
+                ?: scan.str("nickname")?.takeIf { !scan.isNull("cp") }?.let { nick ->
                     // A nicknamed card seen in the storage grid (species unknown until now).
                     Fuzzy.findByNickname(db, nick, scan.optInt("cp"), unknownSpeciesOnly = true)?.let { it to scan.optInt("cp") }
                 }
@@ -108,10 +109,11 @@ object PokemonStore {
             }
             val id = if (existing == null) {
                 cv.put("first_seen", now)
+                if (!cv.containsKey("cp")) cv.put("cp", 0)  // unknown until the CP is readable (grid, another look)
                 db.insertOrThrow("pokemon", null, cv).also { event(db, it, now, "first_seen", "CP ${scan.optInt("cp")}") }
             } else {
                 db.update("pokemon", cv, "id = ?", arrayOf(existing.first.toString()))
-                if (existing.second != scan.optInt("cp")) event(db, existing.first, now, "cp_changed", "${existing.second} → ${scan.optInt("cp")}")
+                if (!scan.isNull("cp") && existing.second != scan.optInt("cp")) event(db, existing.first, now, "cp_changed", "${existing.second} → ${scan.optInt("cp")}")
                 existing.first
             }
             // The tag band was on screen: it's the full set, so tags no longer shown were removed.
@@ -138,7 +140,7 @@ object PokemonStore {
             // With the types readable the form is certain. Entries of a sibling form with the same
             // fingerprint (weight, height and CP all equal), made this week while the types were hidden (appraisal:
             // "Raichu" vs Alolan Raichu), were this Pokémon read as the wrong form: remove them.
-            if (scan.optBoolean("typesRead") && weight != null && height != null) {
+            if (scan.optBoolean("typesRead") && weight != null && height != null && !scan.isNull("cp")) {
                 val base = species.substringBefore('_')
                 val stray = db.rawQuery(
                     """SELECT id FROM pokemon WHERE id != ? AND weight = ? AND height = ? AND cp = ? AND species_id != ?

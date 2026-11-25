@@ -28,7 +28,8 @@ object FactsStore {
                     "tag" -> f.getString("tag").let { t ->
                         counter(db, if (TagSync.isFavorites(t)) "favorites" else "tag:" + TagSync.canonical(db, t), f.getInt("count"), null, now)
                     }
-                    "tagList" -> f.getJSONArray("tags").let { t -> TagSync.onTagList(db, List(t.length()) { t.getString(it) }, f.optBoolean("sheet"), now) }
+                    "tagList" -> f.getJSONArray("tags").let { t -> TagSync.onTagList(db, List(t.length()) { t.getString(it) }, f.optBoolean("sheet"), now, f.optBoolean("end")) }
+                    "tagDelete" -> TagSync.onDeleteAsked(db, f.getString("tag"), now)
                     "stat" -> {
                         db.insertWithOnConflict("trainer_stat", null, ContentValues().apply {
                             put("key", f.getString("key")); put("value", f.getString("value")); put("at", now)

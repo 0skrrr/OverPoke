@@ -32,7 +32,9 @@ pub enum Fact {
     /// Tag names in the order the game lists them (the user's own order), top to bottom, as far
     /// as they are visible. Neighbours in this list are really neighbours. `sheet`: from the
     /// "TAG 1 POKÉMON" sheet, which shows the whole list at once (the Tags tab shows ~4).
-    TagList { tags: Vec<String>, sheet: bool },
+    TagList { tags: Vec<String>, sheet: bool, end: bool },
+    /// "Are you sure you want to delete the testDelete tag?"
+    TagDeleteConfirm { tag: String },
     /// A gym badge page. Numbers drawn in faint grey (zeros) aren't read: `None` = not seen.
     /// `defending`: the "TIME DEFENDING" timer when one of the user's Pokémon is in that gym.
     GymBadge { name: String, victories: Option<u32>, time_defended: Option<String>, treats: Option<u32>, defending: Option<String> },
@@ -128,7 +130,10 @@ pub fn tags(lines: &[Line]) -> Vec<Fact> {
         .collect();
     let order: Vec<String> = out.iter().filter_map(|f| if let Fact::TagCount { tag, .. } = f { Some(tag.clone()) } else { None }).collect();
     if !order.is_empty() {
-        out.push(Fact::TagList { tags: order, sheet: false });
+        // "TIPS / LEARN MORE" below the last tag: the end of the list is on screen.
+        let last_b = lines.iter().filter(|l| l.text.contains("have this tag")).map(|l| l.b).fold(0.0f32, f32::max);
+        let end = lines.iter().any(|l| l.t > last_b && matches!(up(&l.text).trim(), "TIPS" | "LEARN MORE"));
+        out.push(Fact::TagList { tags: order, sheet: false, end });
     }
     out
 }
@@ -139,12 +144,16 @@ pub fn tag_assign(lines: &[Line]) -> Vec<Fact> {
     let done = lines.iter().find(|l| up(&l.text).trim() == "DONE").map(|l| l.t).unwrap_or(1.0);
     let mut rows: Vec<&Line> = lines.iter().filter(|l| l.t > head.b + 0.05 && l.b < done && l.l < 0.3 && l.cx() < 0.6).collect();
     rows.sort_by(|a, b| a.t.total_cmp(&b.t));
+    // "+ Add New Tag" closes the list: it's the end marker, not a tag.
+    let is_add = |t: &str| up(t).replace(' ', "").contains("ADDNEWTAG");
+    let end = rows.iter().any(|l| is_add(&l.text));
     let tags: Vec<String> = rows
         .iter()
+        .filter(|l| !is_add(&l.text))
         .map(|l| l.text.trim_start_matches(|c: char| !c.is_alphanumeric()).trim().to_string())
         .filter(|t| !t.is_empty())
         .collect();
-    if tags.is_empty() { vec![] } else { vec![Fact::TagList { tags, sheet: true }] }
+    if tags.is_empty() { vec![] } else { vec![Fact::TagList { tags, sheet: true, end }] }
 }
 
 /// Which search the storage grid is filtered by, if any. Two layouts:
@@ -630,6 +639,19 @@ pub fn transfer_dialog(lines: &[Line]) -> Vec<Fact> {
     vec![Fact::TransferConfirm { count, name }]
 }
 
+/// "Are you sure you want to delete / the testDelete tag?" (wraps over two lines).
+pub fn tag_delete_dialog(lines: &[Line]) -> Vec<Fact> {
+    let text: String = {
+        let mut v: Vec<&Line> = lines.iter().filter(|l| l.t < 0.6).collect();
+        v.sort_by(|a, b| a.t.total_cmp(&b.t));
+        v.iter().map(|l| l.text.trim()).collect::<Vec<_>>().join(" ")
+    };
+    let Some(rest) = text.split_once("delete the ").map(|(_, r)| r) else { return vec![] };
+    let Some((tag, _)) = rest.rsplit_once(" tag?").or_else(|| rest.rsplit_once(" tag")) else { return vec![] };
+    let tag = tag.trim();
+    if tag.is_empty() { vec![] } else { vec![Fact::TagDeleteConfirm { tag: tag.to_string() }] }
+}
+
 /// Multi-select mode in storage: "SELECT ALL" at the top, "TRANSFER (n)" at the bottom.
 pub fn select_mode(lines: &[Line]) -> Option<Fact> {
     if !lines.iter().any(|l| l.t < 0.1 && up(&l.text).replace(' ', "") == "SELECTALL") {
@@ -652,6 +674,18 @@ pub fn content_label(lines: &[Line]) -> Option<&'static str> {
     }
     if has("FRIENDSHIPLEVEL") || has("REMOVEFRIEND") || (has("SENDGIFT") && has("TRADE") && has("TOTALACTIVITY")) {
         return Some("friend_profile");
+    }
+    if has("WANTTODELETE") && has("TAG") {
+        return Some("tag_delete_dialog");
+    }
+    if has("CREATETAG") || has("EDITTAG") {
+        return Some("tag_edit");
+    }
+    if has("HAVETHISTAG") {
+        return Some("tags");
+    }
+    if lines.iter().any(|l| l.t < 0.15 && up(&l.text).starts_with("TAG ") && up(&l.text).contains("POK")) || has("ADDNEWTAG") {
+        return Some("tag_assign");
     }
     if has("TOTHEPROFESSOR") && has("WANTTOTRANSFER") {
         return Some("transfer_dialog");
@@ -684,6 +718,7 @@ pub fn read(label: &str, lines: &[Line]) -> Vec<Fact> {
         "buddy_history" => buddy_history(lines),
         "medal_detail" => medal_detail(lines),
         "transfer_dialog" => transfer_dialog(lines),
+        "tag_delete_dialog" => tag_delete_dialog(lines),
         "storage_grid" | "storage_search" => {
             let mut v = storage_grid(lines);
             v.extend(storage_search(lines));

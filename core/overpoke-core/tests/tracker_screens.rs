@@ -119,13 +119,13 @@ fn storage_grid_cards() {
 #[test]
 fn tag_list_in_order() {
     let f = facts("tags");
-    assert!(f.contains(&Fact::TagList { tags: vec!["Special Events".into(), "Dynamax".into(), "Legendary".into(), "Shiny".into()], sheet: false }), "{f:?}");
+    assert!(f.contains(&Fact::TagList { tags: vec!["Special Events".into(), "Dynamax".into(), "Legendary".into(), "Shiny".into()], sheet: false, end: false }), "{f:?}");
 }
 
 #[test]
 fn tag_assign_sheet_lists_every_tag() {
     let f = facts("tag_assign");
-    let Some(Fact::TagList { tags, sheet: true }) = f.iter().find(|x| matches!(x, Fact::TagList { .. })) else { panic!("{f:?}") };
+    let Some(Fact::TagList { tags, sheet: true, .. }) = f.iter().find(|x| matches!(x, Fact::TagList { .. })) else { panic!("{f:?}") };
     assert_eq!(tags.len(), 10, "{tags:?}");
     assert_eq!(tags[0], "Special Events");
     assert_eq!(tags[3], "Shiny");
@@ -327,4 +327,21 @@ fn merged_grid_names_ml_kit() {
     for want in [(214, "XX0ON72F953"), (232, "XX0OP4F4W51"), (301, "XX00QD89Z67"), (605, "XX0OR688P49"), (103, "XX0OD13CM36"), (490, "XX00CE87Y64")] {
         assert!(cards.contains(&(want.0, want.1.into())), "{want:?} in {cards:?}");
     }
+}
+
+#[test]
+fn tag_editing_screens() {
+    use overpoke_core::screens::content_label;
+    let dlg = "0.20 0.40 0.80 0.42\tAre you sure you want to delete\n0.30 0.43 0.70 0.45\tthe testDelete tag?\n0.20 0.48 0.80 0.50\tThis tag will be removed from the\n0.40 0.60 0.60 0.62\tDELETE\n0.40 0.65 0.60 0.67\tCANCEL\n";
+    let l = parse_lines(dlg);
+    assert_eq!(content_label(&l), Some("tag_delete_dialog"));
+    assert_eq!(read("tag_delete_dialog", &l), vec![Fact::TagDeleteConfirm { tag: "testDelete".into() }]);
+    // End of the Tags tab ("TIPS / LEARN MORE").
+    let end = "0.0899 0.4067 0.2927 0.4305\tSTTTSA\n0.0928 0.4364 0.5311 0.4567\t34 Pokémon have this tag.\n0.0965 0.6381 0.1929 0.6599\tKve\n0.0928 0.6661 0.5087 0.6877\t2 Pokémon have this tag.\n0.4630 0.7413 0.5338 0.7544\tTIPS\n";
+    assert!(read("tags", &parse_lines(end)).contains(&Fact::TagList { tags: vec!["STTTSA".into(), "Kve".into()], sheet: false, end: true }));
+    assert_eq!(content_label(&parse_lines(end)), Some("tags"));
+    // The sheet's "+ Add New Tag" is the end, not a tag.
+    let sheet = "0.3408 0.0727 0.6559 0.0916\tTAG 1 POKÉMON\n0.0707 0.2541 0.4244 0.2792\t• Kve\n0.0707 0.3093 0.4244 0.3345\t+ Add New Tag\n0.4308 0.8545 0.5692 0.8780\tDONE\n";
+    assert_eq!(read("tag_assign", &parse_lines(sheet)), vec![Fact::TagList { tags: vec!["Kve".into()], sheet: true, end: true }]);
+    assert_eq!(content_label(&parse_lines("0.40 0.05 0.60 0.07\tCREATE TAG\n0.08 0.14 0.2 0.16\tName\n")), Some("tag_edit"));
 }

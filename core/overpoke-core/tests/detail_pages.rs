@@ -220,3 +220,22 @@ fn nidoran_female() {
     // Unclear symbol: both stay possible.
     assert!(g.species_by_name("Nidoran +").len() >= 2);
 }
+
+/// Golbat's wings cover the CP: with HP and the appraisal bars the IVs are still exact.
+#[test]
+fn cp_covered_by_a_big_pokemon() {
+    use overpoke_core::detail::resolve_with;
+    let g = embedded().unwrap();
+    let l = lines("detail_golbat_cp_covered");
+    assert_eq!(read_page(&l).cp, None);
+    // Species from the appraisal caption ("This Golbat was caught on…"), as the app does.
+    let hint = overpoke_core::appraisal::read_caught(&l).map(|c| c.species);
+    let s = resolve_with(g, &l, Some([13, 12, 14]), hint.as_deref()).unwrap();
+    assert_eq!(s.species.id, "golbat");
+    assert_eq!(s.candidates.len(), 1);
+    assert_eq!(s.candidates[0].iv, Ivs { atk: 13, def: 12, sta: 14 });
+    // Without CP and stardust the HP alone fits many levels, so even other bars can "fit": that's
+    // why the app needs two identical bar reads before trusting bars when the CP is covered.
+    // No CP, no bars and no stardust (the professor covers it): no answer at all, never a guess.
+    assert!(resolve_with(g, &l, None, hint.as_deref()).is_none());
+}

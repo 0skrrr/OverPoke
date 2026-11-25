@@ -281,7 +281,8 @@ pub fn scan_facts(label: &str, ocr: &str) -> String {
             }
             Fact::Weather { condition, boosted } => json!({ "kind": "weather", "condition": condition, "boosted": boosted }),
             Fact::StorageSearch { query, results } => json!({ "kind": "search", "query": query, "results": results }),
-            Fact::TagList { tags, sheet } => json!({ "kind": "tagList", "tags": tags, "sheet": sheet }),
+            Fact::TagList { tags, sheet, end } => json!({ "kind": "tagList", "tags": tags, "sheet": sheet, "end": end }),
+            Fact::TagDeleteConfirm { tag } => json!({ "kind": "tagDelete", "tag": tag }),
             Fact::GymBadge { name, victories, time_defended, treats, defending } => json!({
                 "kind": "gymBadge", "name": name, "victories": victories, "timeDefended": time_defended,
                 "treats": treats, "defending": defending,

@@ -80,6 +80,8 @@ pub fn hp(base: BaseStats, iv: Ivs, idx: u8) -> u32 {
 /// Constraints read from the screen. Every field narrows the search.
 #[derive(Clone, Debug, Default)]
 pub struct ScanInput {
+    /// 0 = not readable (a big Pokémon drawn over the CP): then HP, stardust and the appraisal
+    /// bars have to do.
     pub cp: u32,
     pub hp: Option<u32>,
     /// Inclusive half-level index range, e.g. from the stardust cost or a fixed-level
@@ -123,7 +125,7 @@ pub fn solve(base: BaseStats, input: &ScanInput) -> Vec<Candidate> {
             for a in a_lo..=a_hi {
                 for d in d_lo..=d_hi {
                     let iv = Ivs { atk: a, def: d, sta: s };
-                    if cp(base, iv, idx) == input.cp {
+                    if input.cp == 0 || cp(base, iv, idx) == input.cp {
                         out.push(Candidate { level_idx: idx, iv });
                     }
                 }

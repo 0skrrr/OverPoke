@@ -362,7 +362,13 @@ pub fn resolve_with(gd: &'static GameData, lines: &[Line], ivs: Option<[u8; 3]>,
 /// row, and the caption only says "Raichu", so Raichu and Alolan Raichu can't be told apart.
 pub fn resolve_prefer(gd: &'static GameData, lines: &[Line], ivs: Option<[u8; 3]>, species_hint: Option<&str>, prefer: Option<&str>) -> Option<Scan> {
     let page = read_page(lines);
-    let cp = page.cp?;
+    // No CP (Golbat's wings, Alolan Exeggutor's neck drawn over it): HP plus the appraisal bars or
+    // the stardust cost still pin the IVs down.
+    let cp = match page.cp {
+        Some(c) => c,
+        None if page.hp_max.is_some() && (ivs.is_some() || page.stardust_cost.is_some()) => 0,
+        None => return None,
+    };
     let mut species = candidate_species(gd, &page, species_hint);
     if let Some(p) = prefer {
         if let Some(i) = species.iter().position(|s| s.id == p) {
@@ -406,7 +412,12 @@ pub fn resolve_prefer(gd: &'static GameData, lines: &[Line], ivs: Option<[u8; 3]
                 def_range: exact(1),
                 sta_range: exact(2),
             };
-            let candidates = ivcalc::solve(s.base, &input);
+            let mut candidates = ivcalc::solve(s.base, &input);
+            if cp == 0 {
+                // Without the CP the level stays a little open, the IVs don't: one per IV set.
+                let mut seen = std::collections::HashSet::new();
+                candidates.retain(|c| seen.insert((c.iv.atk, c.iv.def, c.iv.sta)));
+            }
             if !candidates.is_empty() {
                 let known: Vec<String> = s
                     .fast
