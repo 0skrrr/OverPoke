@@ -41,12 +41,12 @@ object FactsStore {
                         // One snapshot per minute is plenty for usage graphs.
                         put("at", now / 60_000 * 60_000); put("item", f.getString("name")); put("count", f.getInt("count"))
                     }, SQLiteDatabase.CONFLICT_REPLACE)
-                    "friend" -> friend(db, f.getString("name"), now, ContentValues().apply {
+                    "friend" -> if (mayBeTrainer(f.getString("name"))) friend(db, f.getString("name"), now, ContentValues().apply {
                         f.optStringOrNull("nickname")?.let { put("nickname", it) }
                         f.optStringOrNull("status")?.let(::cleanStatus)?.let { put("status", it) }
                         put("gift_waiting", f.optBoolean("giftWaiting"))
                     })
-                    "friendProfile" -> {
+                    "friendProfile" -> if (mayBeTrainer(f.getString("name"))) {
                         val id = friend(db, f.getString("name"), now, ContentValues().apply {
                             f.optStringOrNull("nickname")?.let { put("nickname", it) }
                             f.optIntOrNull("level")?.let { put("level", it) }
@@ -167,6 +167,14 @@ object FactsStore {
                 if (fixed != c.getString(1)) db.update("friend", ContentValues().apply { if (fixed == null) putNull("status") else put("status", fixed) }, "id = ?", arrayOf(c.getLong(0).toString()))
             }
         }
+        // Lines read as friends before names were checked ("SEND GIFT", a quest): not friends.
+        db.rawQuery("SELECT id, trainer_name FROM friend", null).use { c ->
+            buildList { while (c.moveToNext()) if (!mayBeTrainer(c.getString(1))) add(c.getLong(0) to c.getString(1)) }
+        }.forEach { (id, name) ->
+            db.delete("gift", "friend_id = ?", arrayOf(id.toString()))
+            db.delete("friend", "id = ?", arrayOf(id.toString()))
+            app.overpoke.capture.ActivityLog.add("Friends: \"$name\" isn't a trainer name, removed")
+        }
         val rows = db.rawQuery("SELECT id, trainer_name FROM friend WHERE gone_at IS NULL", null)
             .use { c -> buildList { while (c.moveToNext()) add(c.getLong(0) to c.getString(1)) } }
         for ((id, name) in rows) {
@@ -247,7 +255,10 @@ object FactsStore {
         }, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
-    private fun isClean(s: String) = s.isNotEmpty() && s.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }
+    private fun isClean(s: String) = s.length in 1..15 && s.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }
+
+    /** Trainer names have no spaces and at most 15 characters: "SEND GIFT" or a quest line isn't a friend. */
+    private fun mayBeTrainer(s: String) = s.isNotBlank() && s.none { it.isWhitespace() } && s.length <= 18
 
     private fun giftSent(db: SQLiteDatabase, friendId: Long, now: Long) {
         // The toast stays visible for a few seconds: count one gift per friend per hour at most.
@@ -297,6 +308,20 @@ object FactsStore {
             ).use { c -> if (c.moveToFirst()) c.getLong(0) else null }
         } else {
             Fuzzy.findByNickname(db, f.getString("name"), f.getInt("cp"))
+        }
+        // A Pokémon so big it covers its CP on its own page (Dragonite, Alolan Exeggutor) is saved
+        // with CP 0: its card, with its (long) name, is it, and tells the CP. A long name can be
+        // cut short on the card ("QQ08457" for QQ08457FD60): a start that fits only one counts.
+        val covered = if (id == null && species == null) {
+            Fuzzy.nameKey(f.getString("name")).takeIf { it.length >= 7 }?.let { key ->
+                db.rawQuery("SELECT id, nickname FROM pokemon WHERE cp = 0 AND nickname IS NOT NULL AND gone_at IS NULL", null).use { c ->
+                    buildList { while (c.moveToNext()) if (Fuzzy.nameKey(c.getString(1)).startsWith(key)) add(c.getLong(0)) }
+                }.singleOrNull()
+            }
+        } else null
+        if (covered != null) {
+            db.update("pokemon", ContentValues().apply { put("cp", f.getInt("cp")); put("last_seen", now) }, "id = ?", arrayOf(covered.toString()))
+            return covered
         }
         return if (id != null) {
             db.update("pokemon", ContentValues().apply { put("last_seen", now) }, "id = ?", arrayOf(id.toString()))
