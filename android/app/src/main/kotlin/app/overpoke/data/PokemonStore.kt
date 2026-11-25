@@ -101,12 +101,14 @@ object PokemonStore {
             // The size decides, and that Pokémon's own name is offered.
             val byName = scannedOid?.let { byOid(db, it, species) }
             var sizeOwner: Pair<Long, Int>? = null
-            val wrongName = byName != null && weight != null && height != null && run {
+            // With the appraisal open only the weight may show: that weight exactly another's (to
+            // the gram, heights not contradicting) is enough.
+            val wrongName = byName != null && weight != null && run {
                 sizeOwner = db.rawQuery(
-                    "SELECT id, cp FROM pokemon WHERE id != ? AND species_id = ? AND weight = ? AND height = ? AND gone_at IS NULL LIMIT 1",
-                    arrayOf(byName.first.toString(), species, weight, height),
+                    "SELECT id, cp FROM pokemon WHERE id != ? AND species_id = ? AND weight = ? AND (height = ? OR height IS NULL OR ? = '') AND gone_at IS NULL LIMIT 1",
+                    arrayOf(byName.first.toString(), species, weight, height ?: "", height ?: ""),
                 ).use { c -> if (c.moveToFirst()) c.getLong(0) to c.getInt(1) else null }
-                sizeOwner != null || db.rawQuery(
+                sizeOwner != null || height != null && db.rawQuery(
                     "SELECT 1 FROM pokemon WHERE id = ? AND weight IS NOT NULL AND height IS NOT NULL AND weight != ? AND height != ?",
                     arrayOf(byName.first.toString(), weight, height),
                 ).use { it.moveToFirst() }
@@ -229,7 +231,10 @@ object PokemonStore {
             val bare = nickNow?.trim()?.uppercase()?.takeIf { it.length == 2 && it[0] == it[1] && it.take(1) in PURPOSE_NAMES }?.take(1)
             val renamed = nickNow != null && prev?.first?.let { Fuzzy.nameKey(it) != Fuzzy.nameKey(nickNow) } != false
             val strictLetter = scan.str("namedPurpose").takeIf { !edited && scannedOid != null }
-            val chosen = bare ?: strictLetter?.takeIf { renamed && prev?.second != null && it != prev.second }
+            // A purpose that came from the user's own edit: the name on the Pokémon is their latest
+            // word, even when OverPoke didn't see it change. One OverPoke chose itself: only a new
+            // name changes it (an old name after a rule change is offered the new one instead).
+            val chosen = bare ?: strictLetter?.takeIf { prev?.second != null && it != prev.second && (renamed || prev.third) }
             if (chosen != null && (prev?.second != chosen || prev.third != true)) {
                 db.update("pokemon", ContentValues().apply {
                     put("purpose", chosen); put("purpose_locked", 1)
@@ -397,16 +402,17 @@ object PokemonStore {
      */
     fun markInGym(ctx: Context, oid: Int?, rememberedRow: Long?, nickname: String?): Pair<Long, String>? {
         val db = Db.get(ctx).writableDatabase
+        val key = nickname?.let(Fuzzy::norm)
+        val nickOf = { row: Long -> db.rawQuery("SELECT nickname FROM pokemon WHERE id = ?", arrayOf(row.toString())).use { c -> if (c.moveToFirst() && !c.isNull(0)) Fuzzy.norm(c.getString(0)) else null } }
         val id = oid?.let { o -> db.rawQuery("SELECT id FROM pokemon WHERE oid = ?", arrayOf(o.toString())).use { c -> if (c.moveToFirst()) c.getLong(0) else null } }
-            ?: rememberedRow
-            ?: nickname?.let { n ->
-                val key = Fuzzy.norm(n)
-                if (key.length < 2) null
-                else db.rawQuery("SELECT id, nickname FROM pokemon WHERE nickname IS NOT NULL AND gone_at IS NULL", null).use { c ->
-                    val hits = buildList { while (c.moveToNext()) if (Fuzzy.norm(c.getString(1)) == key) add(c.getLong(0)) }
+            ?: key?.takeIf { it.length >= 2 }?.let { k ->
+                db.rawQuery("SELECT id, nickname FROM pokemon WHERE nickname IS NOT NULL AND gone_at IS NULL", null).use { c ->
+                    val hits = buildList { while (c.moveToNext()) if (Fuzzy.norm(c.getString(1)) == k) add(c.getLong(0)) }
                     hits.singleOrNull()
                 }
             }
+            // The page open a moment ago, only if it's the same name (swiping on lands on another).
+            ?: rememberedRow?.takeIf { key == null || nickOf(it) == key }
             ?: return null
         db.update("pokemon", ContentValues().apply { put("in_gym_since", System.currentTimeMillis()) }, "id = ? AND in_gym_since IS NULL", arrayOf(id.toString()))
         val species = db.rawQuery("SELECT species_id FROM pokemon WHERE id = ?", arrayOf(id.toString())).use { c -> if (c.moveToFirst()) c.getString(0) else "?" }
@@ -421,11 +427,18 @@ object PokemonStore {
      * can't have is removed. Pokémon with an OverPoke ID are never removed.
      */
     fun cleanupDuplicatesOnce(ctx: Context) {
+        appContext = ctx.applicationContext  // names are made again here (they read the user's rules)
         val prefs = ctx.getSharedPreferences("overpoke", Context.MODE_PRIVATE)
         if (prefs.getInt("cleanup_version", 0) >= 4) {
             if (prefs.getInt("cleanup_version", 0) < 5) {
                 mergeSameSize(Db.get(ctx).writableDatabase)
                 prefs.edit().putInt("cleanup_version", 5).apply()
+            }
+            if (prefs.getInt("cleanup_version", 0) < 6) {
+                FactsStore.removeGhostFriends(Db.get(ctx).writableDatabase)
+                removeGymPageRows(Db.get(ctx).writableDatabase)
+                undoTwins(Db.get(ctx).writableDatabase)
+                prefs.edit().putInt("cleanup_version", 6).apply()
             }
             return
         }
@@ -519,12 +532,19 @@ object PokemonStore {
         }
         if (pairs.isNotEmpty()) app.overpoke.capture.ActivityLog.add("${pairs.size} Pokémon read twice (same size) merged")
 
-        // Two named Pokémon of one species with the very same weight and height: one of them took
-        // the other's page when a name was pasted onto the wrong Pokémon. The one whose CP changed
-        // last (to the shared CP) is put back to its CP before that, its size and pattern unknown
-        // until its page is read again.
+        undoTwins(db)
+    }
+
+    /**
+     * Two named Pokémon of one species with the very same weight (and height, where both were
+     * read): one of them took the other's page when a name was pasted onto the wrong Pokémon.
+     * The one whose CP changed last (to the shared CP) is put back to its CP before that, its
+     * size and pattern unknown until its page is read again, and its name made again.
+     */
+    private fun undoTwins(db: android.database.sqlite.SQLiteDatabase) {
         val twins = db.rawQuery(
-            """SELECT a.id, b.id FROM pokemon a JOIN pokemon b ON a.species_id = b.species_id AND a.weight = b.weight AND a.height = b.height AND a.id < b.id
+            """SELECT a.id, b.id FROM pokemon a JOIN pokemon b ON a.species_id = b.species_id AND a.weight = b.weight AND a.id < b.id
+                 AND (a.height = b.height OR a.height IS NULL OR b.height IS NULL)
                WHERE a.gone_at IS NULL AND b.gone_at IS NULL AND a.oid IS NOT NULL AND b.oid IS NOT NULL""",
             null,
         ).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0) to c.getLong(1)) } }
@@ -535,10 +555,30 @@ object PokemonStore {
             ).use { c -> if (c.moveToFirst()) c.getLong(0) to c.getString(1) else null } ?: continue
             val (from, to) = last.second.split("→").map { it.trim().toIntOrNull() }.let { (it.getOrNull(0) ?: continue) to (it.getOrNull(1) ?: continue) }
             val cpNow = db.rawQuery("SELECT cp FROM pokemon WHERE id = ?", arrayOf(last.first.toString())).use { c -> c.moveToFirst(); c.getInt(0) }
-            if (cpNow != to) continue
+            if (cpNow != to && cpNow != from) continue
             db.execSQL("UPDATE pokemon SET cp = ?, weight = NULL, height = NULL, pattern = NULL WHERE id = ?", arrayOf<Any>(from, last.first))
+            rebuildName(db, last.first)
             app.overpoke.capture.ActivityLog.add("Pokémon #${last.first} had taken another's page (a name pasted onto the wrong one): back to CP $from")
         }
+    }
+
+    /**
+     * Once: entries made from a gym defender's page read as a normal one (the appraisal intro
+     * dimmed its gym panel): the CP left after time in the gym, no size, no OverPoke ID, only an
+     * IV range. The Pokémon itself is saved properly when it's back from the gym.
+     */
+    private fun removeGymPageRows(db: android.database.sqlite.SQLiteDatabase) {
+        val ids = db.rawQuery(
+            """SELECT id FROM pokemon WHERE gone_at IS NULL AND oid IS NULL AND weight IS NULL AND height IS NULL
+                 AND iv_exact = 0 AND iv_min_pct IS NOT NULL AND nickname IS NULL""",
+            null,
+        ).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
+        for (id in ids) {
+            db.delete("pokemon_tag", "pokemon_id = ?", arrayOf(id.toString()))
+            db.delete("pokemon_event", "pokemon_id = ?", arrayOf(id.toString()))
+            db.delete("pokemon", "id = ?", arrayOf(id.toString()))
+        }
+        if (ids.isNotEmpty()) app.overpoke.capture.ActivityLog.add("${ids.size} Pokémon read from a gym page (gym CP) removed: saved properly once back")
     }
 
     private fun purposeOf(db: android.database.sqlite.SQLiteDatabase, id: Long): String? =
@@ -642,6 +682,7 @@ object PokemonStore {
      * purpose (e.g. a 69% Mew: XX → CC). They then show under "Needs new name".
      */
     fun applyRuleUpdateOnce(ctx: Context) {
+        appContext = ctx.applicationContext
         val prefs = ctx.getSharedPreferences("overpoke", Context.MODE_PRIVATE)
         if (prefs.getInt("rules_version", 0) < 1) {
             val n = reapplyRules(ctx)
@@ -652,12 +693,38 @@ object PokemonStore {
             adoptUndecidedNames(ctx)
             prefs.edit().putInt("rules_version", 2).apply()
         }
+        if (prefs.getInt("rules_version", 0) < 3) {
+            adoptEditedNames(ctx)
+            prefs.edit().putInt("rules_version", 3).apply()
+        }
     }
 
     /**
      * Once: Pokémon carrying a valid QQ name that OverPoke filed under another purpose it chose
      * itself (not one the user picked). Undecided is the user's call: QQ is kept.
      */
+    /**
+     * Once: a purpose the user set by editing a name, then edited again in the game (QQ → XX)
+     * while OverPoke kept the first edit: the name on the Pokémon wins.
+     */
+    private fun adoptEditedNames(ctx: Context) {
+        val db = Db.get(ctx).writableDatabase
+        val rows = db.rawQuery(
+            "SELECT id, nickname, oid, purpose FROM pokemon WHERE gone_at IS NULL AND purpose_locked = 1 AND oid IS NOT NULL AND nickname IS NOT NULL", null,
+        ).use { c -> buildList { while (c.moveToNext()) add(listOf(c.getLong(0), c.getString(1), c.getInt(2), c.getString(3))) } }
+        var n = 0
+        for ((id, nick, oid, purpose) in rows) {
+            val parsed = NativeCore.parseName(nick as String).takeIf { it != "null" }?.let(::JSONObject) ?: continue
+            val letter = parsed.optString("purpose")
+            if (parsed.optInt("oid", -1) != oid || letter == purpose) continue
+            db.update("pokemon", ContentValues().apply {
+                put("purpose", letter); put("suggested_name", canonicalName(nick))
+            }, "id = ?", arrayOf(id.toString()))
+            n++
+        }
+        if (n > 0) app.overpoke.capture.ActivityLog.add("$n Pokémon renamed by hand again in the game now have that purpose in OverPoke too")
+    }
+
     private fun adoptUndecidedNames(ctx: Context) {
         val db = Db.get(ctx).writableDatabase
         val rows = db.rawQuery(

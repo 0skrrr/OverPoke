@@ -171,6 +171,11 @@ pub fn scan_screen(ocr: &str, px: Option<Pixels>, prefer: &str) -> String {
     let strict = page_name.as_deref().and_then(overpoke_core::naming::parse);
     // A name whose purpose the user changed by hand: the app confirms it against the saved IVs.
     let edited = if strict.is_none() { page_name.as_deref().and_then(overpoke_core::naming::parse_edited) } else { None };
+    // The appraisal bars show other IVs than the name carries: the name was pasted onto the
+    // wrong Pokémon (the clipboard still held the previous one's). Its ID isn't this one's.
+    let bars_disagree = |iv: overpoke_core::ivcalc::Ivs| bars.is_some_and(|b| b != [iv.atk, iv.def, iv.sta]);
+    let strict = strict.filter(|n| !bars_disagree(n.iv));
+    let edited = edited.filter(|n| !bars_disagree(n.iv));
     let named = strict.or(edited);
     // Only a strictly valid name may supply IVs; an edited one is confirmed by the app first.
     let ivs = bars.or(strict.map(|n| [n.iv.atk, n.iv.def, n.iv.sta]));

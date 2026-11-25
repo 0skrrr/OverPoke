@@ -1,23 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  OverPoke icon: a scanning lens (ring + crosshair ticks) with a small "overlay bubble" dot,
-  i.e. "looking over the game". Original artwork, deliberately not a Poké Ball.
-  Everything sits inside the 66dp adaptive-icon safe zone (21..87).
+  OverPoke icon: the overlay bubble with three appraisal bars (attack, defense, HP), i.e. a
+  companion that reads the game and talks back. Original artwork, deliberately not a Poké Ball.
+  Bold and simple so it sits well next to other launcher glyphs; inside the 66dp safe zone.
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <!-- lens ring -->
-    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="6"
-        android:pathData="M54,30a24,24 0,1 1,-0.01 0z" />
-    <!-- crosshair ticks -->
-    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="4"
-        android:strokeLineCap="round"
-        android:pathData="M54,23v6 M54,79v6 M23,54h6 M79,54h6" />
-    <!-- stat bars inside the lens -->
-    <path android:fillColor="#FF5EEAD4" android:pathData="M42,60h5v-8h-5z" />
-    <path android:fillColor="#FFFDE68A" android:pathData="M51,60h5v-14h-5z" />
-    <path android:fillColor="#FFF9A8D4" android:pathData="M60,60h5v-11h-5z" />
-    <!-- overlay bubble -->
-    <path android:fillColor="#FFFDE68A" android:pathData="M73,29a6,6 0,1 1,-0.01 0z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M42,32 H66 A10,10 0 0 1 76,42 V60 A10,10 0 0 1 66,70 H52 L40,81 L42,70 A10,10 0 0 1 32,60 V42 A10,10 0 0 1 42,32 Z" />
+    <path android:fillColor="#FF14B8A6" android:pathData="M43.5,40.5 h17 a2.75,2.75 0 0 1 0,5.5 h-17 a2.75,2.75 0 0 1 0,-5.5 z" />
+    <path android:fillColor="#FFF59E0B" android:pathData="M43.5,48.5 h9 a2.75,2.75 0 0 1 0,5.5 h-9 a2.75,2.75 0 0 1 0,-5.5 z" />
+    <path android:fillColor="#FFEC4899" android:pathData="M43.5,56.5 h21 a2.75,2.75 0 0 1 0,5.5 h-21 a2.75,2.75 0 0 1 0,-5.5 z" />
 </vector>

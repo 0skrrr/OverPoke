@@ -23,8 +23,11 @@ class MainActivity : ComponentActivity() {
         }
         setContent { OverPokeApp() }
         Thread {
-            app.overpoke.data.PokemonStore.cleanupDuplicatesOnce(this)
-            app.overpoke.data.PokemonStore.applyRuleUpdateOnce(this)
+            // One-time data repairs: a failure is logged, never allowed to close the app.
+            runCatching { app.overpoke.data.PokemonStore.cleanupDuplicatesOnce(this) }
+                .onFailure { android.util.Log.w("OverPoke", "cleanup failed", it) }
+            runCatching { app.overpoke.data.PokemonStore.applyRuleUpdateOnce(this) }
+                .onFailure { android.util.Log.w("OverPoke", "rule update failed", it) }
         }.start()
     }
 

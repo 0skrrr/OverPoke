@@ -221,10 +221,13 @@ class CaptureService : Service() {
             val other = NativeCore.contentLabel(lines)
             val json = if (other.isNotEmpty()) "" else NativeCore.scanScreen(lines, plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride, current?.speciesId ?: "")
             if (other.isNotEmpty()) trackerSummary(image, bmp, other, lines)
+            // Defending a gym: the page shows the gym panel and the nickname can't be changed now.
+            // Its CP there is what's left after time in the gym, not its own: never saved. The
+            // appraisal intro dims the panel ("This Rampardos was caught…" reads like a normal
+            // page), but the gym stats are still there.
+            else if (lines.contains("GO TO GYM") || lines.contains("TIME DEFENDED")) gymDefenderSummary(lines)
             // Blanche/Candela/Spark's appraisal intro covers the page for a moment.
             else if (json == "null" && lines.contains("available to analyze")) "● appraising…"
-            // Defending a gym: the page shows the gym panel and the nickname can't be changed now.
-            else if (json == "null" && lines.contains("GO TO GYM")) gymDefenderSummary(lines)
             else if (json == "null") scrolledSummary(lines)
             else if (barsStillFilling(json, stable)) "● appraising…"
             else {

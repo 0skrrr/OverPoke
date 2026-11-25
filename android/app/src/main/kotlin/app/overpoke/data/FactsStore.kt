@@ -41,7 +41,7 @@ object FactsStore {
                         // One snapshot per minute is plenty for usage graphs.
                         put("at", now / 60_000 * 60_000); put("item", f.getString("name")); put("count", f.getInt("count"))
                     }, SQLiteDatabase.CONFLICT_REPLACE)
-                    "friend" -> if (mayBeTrainer(f.getString("name"))) friend(db, f.getString("name"), now, ContentValues().apply {
+                    "friend" -> if (mayBeTrainer(f.getString("name")) && seenTwice(db, f.getString("name"), now)) friend(db, f.getString("name"), now, ContentValues().apply {
                         f.optStringOrNull("nickname")?.let { put("nickname", it) }
                         f.optStringOrNull("status")?.let(::cleanStatus)?.let { put("status", it) }
                         put("gift_waiting", f.optBoolean("giftWaiting"))
@@ -124,6 +124,47 @@ object FactsStore {
      * Trainer names are unique, but OCR misreads a character now and then ("Trainer8x" vs
      * "Trainer8×"). Exact match first, then the closest name within a small edit distance.
      */
+    /** Names read in the friend list that aren't saved yet: first frame they were seen in. */
+    private val unconfirmed = mutableMapOf<String, Long>()
+
+    /**
+     * A friend list row half hidden at the edge, or blurred while scrolling, reads as a name
+     * nobody has ("teSmith", "Akshay2X"). A real row stays on screen for several frames: a new
+     * name is saved once a later frame shows it too.
+     */
+    private fun seenTwice(db: SQLiteDatabase, name: String, now: Long): Boolean {
+        if (findFriend(db, name) != null) return true
+        val first = unconfirmed[name]
+        if (first != null && now > first && now - first < 120_000) { unconfirmed.remove(name); return true }
+        if (unconfirmed.size > 200) unconfirmed.clear()
+        unconfirmed[name] = now
+        return false
+    }
+
+    /**
+     * Once: friends saved from a single frame (before names needed a second look) whose name is
+     * a cut or blurred reading of another friend's: the end of it ("teSmith" for JonteSmith) or
+     * the same first six letters and then different ("Raikagen" for Raikagemaru).
+     */
+    fun removeGhostFriends(db: SQLiteDatabase) {
+        val rows = db.rawQuery(
+            "SELECT id, trainer_name, last_seen - first_seen, level FROM friend WHERE gone_at IS NULL", null,
+        ).use { c -> buildList { while (c.moveToNext()) add(listOf(c.getLong(0), c.getString(1), c.getLong(2), if (c.isNull(3)) null else c.getInt(3))) } }
+        for (r in rows) {
+            val (id, name, span, level) = r
+            if ((span as Long) >= 1000 || level != null) continue
+            val n = (name as String).lowercase()
+            val gifts = db.rawQuery("SELECT 1 FROM gift WHERE friend_id = ? LIMIT 1", arrayOf(id.toString())).use { it.moveToFirst() }
+            if (gifts) continue
+            val of = rows.firstOrNull { o ->
+                val m = (o[1] as String).lowercase()
+                o[0] != id && m != n && ((m.length > n.length && n.length >= 5 && m.endsWith(n)) || (n.length >= 6 && m.length >= 6 && m.take(6) == n.take(6) && (o[2] as Long) >= 1000))
+            } ?: continue
+            db.delete("friend", "id = ?", arrayOf(id.toString()))
+            app.overpoke.capture.ActivityLog.add("Friends: \"$name\" was a misreading of \"${of[1]}\", removed")
+        }
+    }
+
     private fun findFriend(db: SQLiteDatabase, name: String): Long? {
         db.rawQuery("SELECT id FROM friend WHERE trainer_name = ?", arrayOf(name)).use { c ->
             if (c.moveToFirst()) return c.getLong(0)
