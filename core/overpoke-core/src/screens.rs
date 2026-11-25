@@ -48,6 +48,9 @@ pub enum Fact {
     TransferConfirm { count: Option<u32>, name: Option<String> },
     /// Storage in multi-select mode ("SELECT ALL"), with the number on "TRANSFER (7)".
     SelectMode { selected: Option<u32> },
+    /// Today tab → "Pokémon in Gyms": each defender's nickname (when readable) and time
+    /// defending (days:hours:minutes:seconds). `complete` when the whole list is on screen.
+    GymDefenders { defenders: Vec<(Option<String>, String)>, complete: bool },
     BuddyHistory {
         species: String,
         days: Option<u32>,
@@ -664,6 +667,39 @@ pub fn select_mode(lines: &[Line]) -> Option<Fact> {
     Some(Fact::SelectMode { selected })
 }
 
+/// Today tab: the "Pokémon in Gyms" section (between its heading and "Pokémon at Power Spots").
+pub fn gym_defenders(lines: &[Line]) -> Vec<Fact> {
+    let is_timer = |t: &str| {
+        let parts: Vec<&str> = t.trim().split(':').collect();
+        parts.len() >= 3 && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+    };
+    let head = lines.iter().find(|l| up(&l.text).replace(' ', "").contains("POKÉMONINGYMS") || up(&l.text).replace(' ', "").contains("POKEMONINGYMS"));
+    let end = lines.iter().find(|l| up(&l.text).replace(' ', "").contains("POWERSPOTS"));
+    let top = head.map_or(0.0, |h| h.b);
+    let bottom = end.map_or(1.0, |e| e.t);
+    // Without the heading, the timers are only trusted if the next section's heading is visible.
+    if head.is_none() && end.is_none() {
+        return vec![];
+    }
+    let mut timers: Vec<&Line> = lines.iter().filter(|l| l.t > top && l.b < bottom && is_timer(&l.text)).collect();
+    timers.sort_by(|a, b| a.t.total_cmp(&b.t).then(a.l.total_cmp(&b.l)));
+    if timers.is_empty() {
+        return vec![];
+    }
+    let defenders = timers
+        .iter()
+        .map(|t| {
+            let name = lines
+                .iter()
+                .filter(|n| n.b <= t.t + 0.005 && t.t - n.b < 0.03 && (n.cx() - t.cx()).abs() < 0.08 && !is_timer(&n.text))
+                .max_by(|a, b| a.b.total_cmp(&b.b))
+                .map(|n| n.text.trim().to_string());
+            (name, t.text.trim().to_string())
+        })
+        .collect();
+    vec![Fact::GymDefenders { defenders, complete: head.is_some() && end.is_some() }]
+}
+
 /// The screen a page really is, judged by its text (more reliable than the thumbnail classifier
 /// for pages whose look varies a lot: a friend's buddy, team colour and background). Never a
 /// Pokémon detail page: that one stays with the classifier.
@@ -689,6 +725,9 @@ pub fn content_label(lines: &[Line]) -> Option<&'static str> {
     }
     if has("TOTHEPROFESSOR") && has("WANTTOTRANSFER") {
         return Some("transfer_dialog");
+    }
+    if (has("POKÉMONINGYMS") || has("POKEMONINGYMS")) && has("DAILYACTIVITIES") || has("POKÉMONATPOWERSPOTS") {
+        return Some("research_today");
     }
     if has("TOTALGYMACTIVITY") {
         return Some("gym_detail");
@@ -717,6 +756,7 @@ pub fn read(label: &str, lines: &[Line]) -> Vec<Fact> {
         "gym_badges" => gym_badges(lines),
         "buddy_history" => buddy_history(lines),
         "medal_detail" => medal_detail(lines),
+        "research_today" => gym_defenders(lines),
         "transfer_dialog" => transfer_dialog(lines),
         "tag_delete_dialog" => tag_delete_dialog(lines),
         "storage_grid" | "storage_search" => {

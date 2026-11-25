@@ -64,6 +64,7 @@ object FactsStore {
                     "gymName" -> gymName(db, f, now)
                     "buddy" -> buddy(db, f, now)
                     "medal" -> medal(db, f, now)
+                    "gymDefenders" -> gymDefenders(db, f, now)
                     "egg" -> eggs += f
                     "eggDetail" -> eggDetail(db, f, now)
                 }
@@ -179,6 +180,47 @@ object FactsStore {
             db.delete("friend", "id = ?", arrayOf(id.toString()))
             db.delete("trainer_stat", "key LIKE ?", arrayOf("friend:$name:%"))
             app.overpoke.capture.ActivityLog.add("Friends: \"$name\" was \"${longer.second}\" read cut short, merged")
+        }
+    }
+
+    /**
+     * Today tab → "Pokémon in Gyms". The whole list: how many defend and for how long. A
+     * nickname that belongs to exactly one saved Pokémon marks it as in a gym; when the whole
+     * list is readable by name, Pokémon no longer in it lose the mark.
+     */
+    private fun gymDefenders(db: SQLiteDatabase, f: JSONObject, now: Long) {
+        val list = f.getJSONArray("defenders").let { a -> List(a.length()) { a.getJSONObject(it) } }
+        val complete = f.optBoolean("complete")
+        val fmt = { t: String ->
+            val p = t.split(':').mapNotNull { it.toIntOrNull() }
+            if (p.size == 4) "${p[0]}d ${p[1]}h" else t
+        }
+        if (complete) {
+            counter(db, "gym_defenders", list.size, null, now)
+            db.insertWithOnConflict("trainer_stat", null, ContentValues().apply {
+                put("key", "gym_defenders")
+                put("value", list.joinToString(" · ") { (it.optStringOrNull("name") ?: "?") + " " + fmt(it.getString("time")) })
+                put("at", now)
+            }, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+        val names = list.mapNotNull { it.optStringOrNull("name") }.map(Fuzzy::nameKey)
+        for (key in names.distinct()) {
+            val hits = db.rawQuery("SELECT id, nickname FROM pokemon WHERE nickname IS NOT NULL AND gone_at IS NULL", null).use { c ->
+                buildList { while (c.moveToNext()) if (Fuzzy.nameKey(c.getString(1)) == key) add(c.getLong(0)) }
+            }
+            hits.singleOrNull()?.let { id ->
+                db.update("pokemon", ContentValues().apply { put("in_gym_since", now) }, "id = ? AND in_gym_since IS NULL", arrayOf(id.toString()))
+            }
+        }
+        if (complete && names.size == list.size) {
+            db.rawQuery("SELECT id, nickname FROM pokemon WHERE in_gym_since IS NOT NULL", null).use { c ->
+                while (c.moveToNext()) {
+                    val nick = c.getString(1)
+                    if (nick == null || Fuzzy.nameKey(nick) !in names) {
+                        db.update("pokemon", ContentValues().apply { putNull("in_gym_since") }, "id = ?", arrayOf(c.getLong(0).toString()))
+                    }
+                }
+            }
         }
     }
 

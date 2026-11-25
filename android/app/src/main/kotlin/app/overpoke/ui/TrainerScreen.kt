@@ -213,9 +213,21 @@ private fun Gyms() {
                 if (isNull(4)) null else getInt(4).toString(), getString(5), if (isNull(6)) null else getLong(6).toString(), getInt(7).toString(), getLong(8).toString())
         }
     }
-    if (rows.isEmpty()) { Hint("Open Profile → Gym badges and tap through your badges once."); return }
+    // Today tab → "Pokémon in Gyms".
+    val defending = remember {
+        db.rawQuery("SELECT value, at FROM trainer_stat WHERE key = 'gym_defenders'", null).rows { getString(0) to getLong(1) }.firstOrNull()
+    }
+    if (rows.isEmpty() && defending == null) { Hint("Open Profile → Gym badges and tap through your badges once."); return }
     val byTier = rows.groupingBy { it[1]?.toInt() }.eachCount()
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        defending?.let { (list, at) ->
+            item {
+                Column(Modifier.padding(top = 8.dp)) {
+                    Text("🛡 Defending now (Today tab, ${ago(at)})", fontWeight = FontWeight.SemiBold)
+                    Text(list, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
         item {
             Text(
                 "${rows.size} gyms · " + (3 downTo 1).mapNotNull { t -> byTier[t]?.let { "$it ${TIERS[t].lowercase()}" } }.joinToString(" · "),

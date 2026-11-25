@@ -300,6 +300,10 @@ pub fn scan_facts(label: &str, ocr: &str) -> String {
             }),
             Fact::TransferConfirm { count, name } => json!({ "kind": "transferConfirm", "count": count, "name": name }),
             Fact::SelectMode { selected } => json!({ "kind": "selectMode", "selected": selected }),
+            Fact::GymDefenders { defenders, complete } => json!({
+                "kind": "gymDefenders", "complete": complete,
+                "defenders": defenders.into_iter().map(|(n, t)| json!({ "name": n, "time": t })).collect::<Vec<_>>(),
+            }),
             Fact::Medal { name, progress, goal } => json!({ "kind": "medal", "name": name, "progress": progress, "goal": goal }),
             Fact::GymName { name, truncated } => json!({ "kind": "gymName", "name": name, "truncated": truncated }),
             Fact::BuddyHistory { species, days, last_together, caught_date, caught_place, activities } => {

@@ -6,7 +6,7 @@ use overpoke_core::screens::{read, Fact};
 fn facts(label: &str) -> Vec<Fact> {
     let p = format!("{}/tests/fixtures/screen_{label}.txt", env!("CARGO_MANIFEST_DIR"));
     // Fixture variants ("gym_detail_wrapped") use the screen label before the variant name.
-    let screen = ["gym_detail", "buddy_history", "medal_detail"].into_iter().find(|s| label.starts_with(s)).unwrap_or(label);
+    let screen = ["gym_detail", "buddy_history", "medal_detail", "research_today"].into_iter().find(|s| label.starts_with(s)).unwrap_or(label);
     read(screen, &parse_lines(&std::fs::read_to_string(p).unwrap()))
 }
 
@@ -344,4 +344,18 @@ fn tag_editing_screens() {
     let sheet = "0.3408 0.0727 0.6559 0.0916\tTAG 1 POKÉMON\n0.0707 0.2541 0.4244 0.2792\t• Kve\n0.0707 0.3093 0.4244 0.3345\t+ Add New Tag\n0.4308 0.8545 0.5692 0.8780\tDONE\n";
     assert_eq!(read("tag_assign", &parse_lines(sheet)), vec![Fact::TagList { tags: vec!["Kve".into()], sheet: true, end: true }]);
     assert_eq!(content_label(&parse_lines("0.40 0.05 0.60 0.07\tCREATE TAG\n0.08 0.14 0.2 0.16\tName\n")), Some("tag_edit"));
+}
+
+#[test]
+fn gym_defenders_on_the_today_tab() {
+    let f = facts("research_today_complete");
+    let Some(Fact::GymDefenders { defenders, complete }) = f.iter().find(|x| matches!(x, Fact::GymDefenders { .. })) else { panic!("{f:?}") };
+    assert!(*complete);
+    assert_eq!(defenders.len(), 4);
+    assert_eq!(defenders[0], (Some("TTSA".into()), "34:05:52:28".into()));
+    // Cut off at the bottom (no "Power Spots" heading yet): not complete.
+    let f = facts("research_today");
+    let Some(Fact::GymDefenders { defenders, complete }) = f.iter().find(|x| matches!(x, Fact::GymDefenders { .. })) else { panic!("{f:?}") };
+    assert!(!*complete);
+    assert!(defenders.iter().any(|d| d.0.as_deref() == Some("LI")), "{defenders:?}");
 }
