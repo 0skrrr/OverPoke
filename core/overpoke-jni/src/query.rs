@@ -143,7 +143,7 @@ mod tests {
 
 /// Read a Pokémon detail page from OCR lines (`l t r b<TAB>text`). Returns JSON or "null".
 pub fn scan_detail(ocr: &str) -> String {
-    scan_screen(ocr, None)
+    scan_screen(ocr, None, "")
 }
 
 /// Pixels of the frame the OCR came from, for reading appraisal bars.
@@ -156,7 +156,8 @@ pub struct Pixels<'a> {
 }
 
 /// Detail page, optionally with the appraisal panel open (then IVs are exact).
-pub fn scan_screen(ocr: &str, px: Option<Pixels>) -> String {
+/// `prefer`: species id of the Pokémon whose page was open moments ago ("" = none).
+pub fn scan_screen(ocr: &str, px: Option<Pixels>, prefer: &str) -> String {
     use overpoke_core::{appraisal, detail};
     let Some(g) = gd() else { return "null".into() };
     let lines = detail::parse_lines(ocr);
@@ -173,7 +174,8 @@ pub fn scan_screen(ocr: &str, px: Option<Pixels>) -> String {
     // Only a strictly valid name may supply IVs; an edited one is confirmed by the app first.
     let ivs = bars.or(strict.map(|n| [n.iv.atk, n.iv.def, n.iv.sta]));
     // Exact IVs should always fit CP/HP; if OCR/pixels disagree, fall back to none.
-    let s = detail::resolve_with(g, &lines, ivs, hint).or_else(|| detail::resolve_with(g, &lines, None, hint));
+    let prefer = Some(prefer).filter(|p| !p.is_empty());
+    let s = detail::resolve_prefer(g, &lines, ivs, hint, prefer).or_else(|| detail::resolve_prefer(g, &lines, None, hint, prefer));
     let Some(s) = s else { return "null".into() };
     let p = &s.page;
     let nickname = p.name.clone().filter(|n| is_real_nickname(n, &s.species.name));
@@ -191,10 +193,19 @@ pub fn scan_screen(ocr: &str, px: Option<Pixels>) -> String {
         Value::Object(m)
     });
     let pct: Vec<f32> = c.iter().map(|x| x.iv.percent()).collect();
+    // All of the species' types visible (not "ELECTRIC / PSY…" half hidden by the professor).
+    let types_read = {
+        let mut seen = p.types.clone();
+        let mut want: Vec<u8> = s.species.types.iter().copied().filter(|t| *t != overpoke_core::types::NONE).collect();
+        seen.sort();
+        want.sort();
+        !seen.is_empty() && seen == want
+    };
     json!({
         "speciesId": s.species.id, "speciesName": s.species.name, "dex": s.species.dex,
         "nickname": nickname, "cp": p.cp, "hp": p.hp, "hpMax": p.hp_max,
         "weight": p.weight, "height": p.height, "lucky": p.lucky, "shadow": s.shadow, "purified": s.purified,
+        "typesRead": types_read,
         "tags": p.tags, "tagsRead": p.tags_read, "favorite": favorite, "moves": s.moves, "stardustCost": p.stardust_cost,
         "candidates": c.len(),
         "ivs": c.iter().take(10).map(|x| json!({ "level": ivcalc::level_of(x.level_idx), "iv": [x.iv.atk, x.iv.def, x.iv.sta], "percent": x.iv.percent() })).collect::<Vec<_>>(),

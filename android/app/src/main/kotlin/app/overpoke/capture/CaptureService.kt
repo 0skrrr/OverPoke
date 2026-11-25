@@ -211,7 +211,7 @@ class CaptureService : Service() {
             // The text can overrule the classifier: a friend whose buddy is a big legendary looks
             // like a Pokémon page in the thumbnail, but only a friend's page says "FRIENDSHIP LEVEL".
             val other = NativeCore.contentLabel(lines)
-            val json = if (other.isNotEmpty()) "" else NativeCore.scanScreen(lines, plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride)
+            val json = if (other.isNotEmpty()) "" else NativeCore.scanScreen(lines, plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride, current?.speciesId ?: "")
             if (other.isNotEmpty()) trackerSummary(image, bmp, other, lines)
             // Blanche/Candela/Spark's appraisal intro covers the page for a moment.
             else if (json == "null" && lines.contains("available to analyze")) "● appraising…"

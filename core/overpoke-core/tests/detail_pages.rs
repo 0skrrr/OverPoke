@@ -191,3 +191,18 @@ fn storage_selection() {
     let sel: Vec<u32> = grid_selection(img.as_raw(), w as usize, h as usize, w as usize * 4, 4, &l).into_iter().filter(|x| x.1).map(|x| x.0).collect();
     assert_eq!(sel, vec![214, 301, 103, 746, 500]);
 }
+
+/// Appraisal of a shiny XL Alolan Raichu: the professor hides the type row and the caption only
+/// says "Raichu". With the page just seen as Alolan, the appraisal must resolve as Alolan too.
+#[test]
+fn appraisal_keeps_regional_form() {
+    use overpoke_core::detail::resolve_prefer;
+    let g = embedded().unwrap();
+    let l = lines("detail_appraisal_alolan_raichu");
+    assert_eq!(resolve(g, &l).unwrap().species.id, "raichu");
+    let s = resolve_prefer(g, &l, None, Some("Raichu"), Some("raichu_alolan")).unwrap();
+    assert_eq!(s.species.id, "raichu_alolan");
+    // A wrong memory never beats visible types: the full page shows Electric/Psychic.
+    let page = lines("detail_alolan_raichu_page");
+    assert_eq!(resolve_prefer(g, &page, None, None, Some("raichu")).unwrap().species.id, "raichu_alolan");
+}

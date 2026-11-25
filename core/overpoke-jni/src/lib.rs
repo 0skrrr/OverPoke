@@ -155,8 +155,10 @@ pub extern "system" fn Java_app_overpoke_core_NativeCore_scanScreen(
     height: jint,
     row_stride: jint,
     pixel_stride: jint,
+    prefer: JString,
 ) -> jstring {
     let ocr = arg(&mut env, &ocr);
+    let prefer = arg(&mut env, &prefer);
     let px = match (env.get_direct_buffer_address(&buffer), env.get_direct_buffer_capacity(&buffer)) {
         // SAFETY: live direct ByteBuffer owned by the caller for the duration of this call.
         (Ok(ptr), Ok(cap)) if !ptr.is_null() => Some(query::Pixels {
@@ -168,7 +170,7 @@ pub extern "system" fn Java_app_overpoke_core_NativeCore_scanScreen(
         }),
         _ => None,
     };
-    ret(&env, query::scan_screen(&ocr, px))
+    ret(&env, query::scan_screen(&ocr, px, &prefer))
 }
 
 #[no_mangle]

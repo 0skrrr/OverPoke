@@ -23,6 +23,8 @@ class DebugScanActivity : Activity() {
         val dir = File(filesDir, intent.getStringExtra("dir") ?: "scans")
         Thread {
             val ocr = Ocr()
+            // Like the capture service's short-term memory: the species of the last page read.
+            var lastSpecies = ""
             dir.listFiles()?.sortedBy { it.name }?.forEach { f ->
                 if (f.name.endsWith(".txt") && "__" in f.name) {
                     // Pre-recorded OCR text of a tracker screen ("<label>__name.txt").
@@ -68,8 +70,11 @@ class DebugScanActivity : Activity() {
                     summary = "$label: ${FactsStore.save(this, facts)} facts " + facts.toString().take(300)
                 } else {
                     val px = java.nio.ByteBuffer.allocateDirect(scaled.byteCount).also { scaled.copyPixelsToBuffer(it) }
-                    val json = NativeCore.scanScreen(lines, px, scaled.width, scaled.height, scaled.rowBytes, 4)
-                    summary = if (json == "null") "UNREADABLE" else PokemonStore.save(this, JSONObject(json)).let { "${it.summary} | name=${it.suggestion} (${it.purposeName}) named=${it.alreadyNamed}" }
+                    val json = NativeCore.scanScreen(lines, px, scaled.width, scaled.height, scaled.rowBytes, 4, lastSpecies)
+                    summary = if (json == "null") "UNREADABLE" else PokemonStore.save(this, JSONObject(json)).let {
+                        if (it.speciesId.isNotEmpty()) lastSpecies = it.speciesId
+                        "${it.summary} | name=${it.suggestion} (${it.purposeName}) named=${it.alreadyNamed} | memory=$lastSpecies"
+                    }
                 }
                 val ms = (System.nanoTime() - t0) / 1_000_000
                 Log.i("OverPokeScan", "${f.name}: $summary  (${ms} ms)")

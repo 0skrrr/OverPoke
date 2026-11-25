@@ -347,9 +347,31 @@ pub fn resolve(gd: &'static GameData, lines: &[Line]) -> Option<Scan> {
 /// Like [`resolve`], with exact IVs from the appraisal bars and/or a species name from the
 /// appraisal caption.
 pub fn resolve_with(gd: &'static GameData, lines: &[Line], ivs: Option<[u8; 3]>, species_hint: Option<&str>) -> Option<Scan> {
+    resolve_prefer(gd, lines, ivs, species_hint, None)
+}
+
+/// Like [`resolve_with`], trying `prefer` (a species id) first when it's among the candidates:
+/// the species seen moments ago on this same page. During appraisal the professor hides the type
+/// row, and the caption only says "Raichu", so Raichu and Alolan Raichu can't be told apart.
+pub fn resolve_prefer(gd: &'static GameData, lines: &[Line], ivs: Option<[u8; 3]>, species_hint: Option<&str>, prefer: Option<&str>) -> Option<Scan> {
     let page = read_page(lines);
     let cp = page.cp?;
-    let species = candidate_species(gd, &page, species_hint);
+    let mut species = candidate_species(gd, &page, species_hint);
+    if let Some(p) = prefer {
+        if let Some(i) = species.iter().position(|s| s.id == p) {
+            let s = species.remove(i);
+            species.insert(0, s);
+        } else if let Some(ps) = gd.species(p) {
+            // The size check can drop the right form (an XL Alolan Raichu weighs like a normal
+            // one): the remembered species comes back if it's of the same family.
+            // Never against what's visible: the types read on the page (maybe just one of two,
+            // the professor covers the rest) must all be the remembered species' types.
+            let types_agree = page.types.iter().all(|t| ps.types.contains(t));
+            if types_agree && species.iter().any(|s| s.family == ps.family && !ps.family.is_empty()) {
+                species.insert(0, ps);
+            }
+        }
+    }
     let exact = |i: usize| ivs.map(|v| (v[i], v[i]));
     // (factor, shadow, purified) — lucky halves the cost.
     let factors: Vec<(f32, bool, bool)> = if page.lucky {

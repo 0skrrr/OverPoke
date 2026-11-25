@@ -138,6 +138,15 @@ fn main() -> ExitCode {
             println!("{:?}", overpoke_core::badges::gym_tier(img.as_raw(), w as usize, h as usize, w as usize * 4, 4, &lines));
             Ok(())
         }),
+        Some("resolve") if args.len() >= 3 => std::fs::read_to_string(&args[2]).map_err(|e| e.to_string()).map(|t| {
+            let lines = overpoke_core::detail::parse_lines(&t);
+            let p = overpoke_core::detail::read_page(&lines);
+            println!("types {:?} weight {:?} height {:?} candy {:?}", p.types, p.weight, p.height, p.candy);
+            let g = overpoke_core::gamedata::embedded().unwrap();
+            let hint = overpoke_core::appraisal::read_caught(&lines).map(|c| c.species);
+            let r = overpoke_core::detail::resolve_prefer(g, &lines, None, hint.as_deref(), args.get(3).map(|s| s.as_str()));
+            println!("{:?}", r.map(|s| (s.species.id.clone(), s.candidates.len())));
+        }),
         Some("content") if args.len() == 3 => std::fs::read_to_string(&args[2]).map_err(|e| e.to_string()).map(|t| {
             println!("{}", overpoke_core::screens::content_label(&overpoke_core::detail::parse_lines(&t)).unwrap_or("-"));
         }),

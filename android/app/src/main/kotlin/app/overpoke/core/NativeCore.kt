@@ -55,7 +55,8 @@ object NativeCore {
     /** Gym badge tier on a gym badge page (frame colour): 0 none, 1 bronze, 2 silver, 3 gold, -1 unknown. */
     @JvmStatic external fun gymTier(ocr: String, buffer: ByteBuffer, width: Int, height: Int, rowStride: Int, pixelStride: Int): Int
     /** Detail page plus appraisal bars when visible; `buffer` is the RGBA frame the OCR came from. */
-    @JvmStatic external fun scanScreen(ocr: String, buffer: ByteBuffer, width: Int, height: Int, rowStride: Int, pixelStride: Int): String
+    /** `prefer`: species id of the Pokémon whose page was open moments ago ("" = none). */
+    @JvmStatic external fun scanScreen(ocr: String, buffer: ByteBuffer, width: Int, height: Int, rowStride: Int, pixelStride: Int, prefer: String): String
 
     /** Screen labels; the index matches [FrameResult.label]. */
     val screenLabels: List<String> by lazy { labels().split('\n') }

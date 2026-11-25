@@ -135,6 +135,23 @@ object PokemonStore {
                 }
             }
             rowId = id
+            // With the types readable the form is certain. Entries of a sibling form with the same
+            // fingerprint (weight, height and CP all equal), made this week while the types were hidden (appraisal:
+            // "Raichu" vs Alolan Raichu), were this Pokémon read as the wrong form: remove them.
+            if (scan.optBoolean("typesRead") && weight != null && height != null) {
+                val base = species.substringBefore('_')
+                val stray = db.rawQuery(
+                    """SELECT id FROM pokemon WHERE id != ? AND weight = ? AND height = ? AND cp = ? AND species_id != ?
+                         AND (species_id = ? OR species_id LIKE ?) AND oid IS NULL AND first_seen > ?""",
+                    arrayOf(id.toString(), weight, height, scan.optInt("cp").toString(), species, base, base + "_%", (now - 7 * 86_400_000L).toString()),
+                ).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
+                for (sid in stray) {
+                    db.delete("pokemon_tag", "pokemon_id = ?", arrayOf(sid.toString()))
+                    db.delete("pokemon_event", "pokemon_id = ?", arrayOf(sid.toString()))
+                    db.delete("pokemon", "id = ?", arrayOf(sid.toString()))
+                }
+                if (stray.isNotEmpty()) app.overpoke.capture.ActivityLog.add("${scan.optString("speciesName")}: removed ${stray.size} copy read as the wrong form")
+            }
             if (edited) {
                 // Their purpose wins from now on, and their name is the name (never copied over).
                 val letter = scan.getString("namedPurpose")
