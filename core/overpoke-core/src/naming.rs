@@ -1,15 +1,16 @@
-//! OverPoke nicknames: designed to be read back by OverPoke's OCR, not by eye.
+//! OverPoke nicknames: designed to be read back by OverPoke's OCR, and searchable by purpose.
 //!
 //! ```text
-//!  CWQ 0FF P K G3U4      12 characters max, plain ASCII letters/digits only
-//!  │   │   │ │ └── info ≤4: PvP ranks (G3U4), IV % (93), hundo (100), flags (S shiny, L lucky…)
-//!  │   │   │ └──── check character over the first 7 → OCR misreads are rejected, not mismatched
-//!  │   │   └────── purpose: P PvP · R raid · H hundo · C collection · T trade · B buddy · X transfer · Q undecided
-//!  │   └────────── IVs in hex, one char each (0–9, A=10 … F=15): 0FF = 0/15/15
-//!  └────────────── OverPoke ID: 3 chars Crockford base32 (no I L O U)
+//!  PP CWQ FDE K G3       12 characters max, plain ASCII letters/digits only
+//!  │  │   │   │ └── info ≤3: PvP rank (G3 / U41), IV % + flag, or flags (S shiny, L lucky…)
+//!  │  │   │   └──── check character over purpose + ID + IVs → misreads are rejected
+//!  │  │   └──────── IVs in hex, one char each (0–9, A=10 … F=15): FDE = 15/13/14
+//!  │  └──────────── OverPoke ID: 3 chars Crockford base32 (no I L O U)
+//!  └─────────────── purpose letter, doubled: no Pokémon name starts with a doubled letter, so
+//!                   the game's prefix search "PP" finds exactly the PvP keepers
 //! ```
-//! Every part sits at a fixed position, so reading needs no guessing. The user pastes the name;
-//! OverPoke only puts it on the clipboard.
+//! Purposes: PP PvP · RR raid · HH hundo/nundo · CC collection · TT trade · BB buddy ·
+//! XX transfer · QQ undecided. The user pastes the name; OverPoke only puts it on the clipboard.
 
 use crate::ivcalc::Ivs;
 use crate::pokeid;
@@ -137,32 +138,24 @@ fn fit(s: String, max: usize) -> String {
 /// Build the nickname for a purpose. Always ≤ 12 characters, ASCII only.
 pub fn build(purpose: Purpose, input: &NameInput) -> String {
     let id: String = pokeid::encode(input.oid).map(|c| c.iter().collect()).unwrap_or_else(|| "000".into());
-    let fixed = format!("{id}{}{}{}{}", hex(input.iv.atk), hex(input.iv.def), hex(input.iv.sta), purpose.letter());
+    let l = purpose.letter();
+    let fixed = format!("{l}{id}{}{}{}", hex(input.iv.atk), hex(input.iv.def), hex(input.iv.sta));
     let total = input.iv.atk as u32 + input.iv.def as u32 + input.iv.sta as u32;
     let pct = ((total * 100 + 22) / 45).min(99);
     let flags = flags_str(input.flags);
     let info = match purpose {
-        Purpose::Pvp => {
-            let mut parts: Vec<(u16, char)> = [(input.great_rank, 'G'), (input.ultra_rank, 'U')]
-                .into_iter()
-                .filter_map(|(r, c)| r.filter(|r| *r <= 999).map(|r| (r, c)))
-                .collect();
-            parts.sort();
-            let mut p = String::new();
-            for (r, c) in parts {
-                let s = format!("{c}{r}");
-                if p.len() + s.len() <= 4 {
-                    p.push_str(&s);
-                }
-            }
-            p
-        }
-        Purpose::Hundo => format!("{}{flags}", if total == 0 { "000" } else { "100" }),
-        Purpose::Collection => flags,
+        Purpose::Pvp => [(input.great_rank, 'G'), (input.ultra_rank, 'U')]
+            .into_iter()
+            .filter_map(|(r, c)| r.filter(|r| *r <= 99).map(|r| (r, c)))
+            .min()
+            .map(|(r, c)| format!("{c}{r}"))
+            .unwrap_or_default(),
+        // FFF / 000 already says hundo / nundo: spend the room on flags.
+        Purpose::Hundo | Purpose::Collection => flags,
         _ => format!("{pct:02}{flags}"),
     };
-    let name = format!("{fixed}{}{}", check(&fixed), fit(info, 4));
-    fit(name, MAX_LEN)
+    let name = format!("{l}{}{}{}", &fixed[1..], check(&fixed), fit(info, 3));
+    fit(format!("{l}{name}"), MAX_LEN)
 }
 
 /// What OverPoke reads back from a nickname on screen.
@@ -178,22 +171,40 @@ pub struct Parsed {
 /// in the ID; hex IVs accept O→0.
 pub fn parse(nickname: &str) -> Option<Parsed> {
     let chars: Vec<char> = nickname.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_uppercase()).collect();
-    if chars.len() < 8 {
+    if chars.len() < 9 {
         return None;
     }
-    let id_str: String = chars[0..3].iter().collect();
+    // The doubled purpose letter must read the same twice.
+    let purpose = match (Purpose::from_letter(chars[0]), Purpose::from_letter(chars[1])) {
+        (Some(a), Some(b)) if a == b => a,
+        _ => return parse_v1(&chars),
+    };
+    let id_str: String = chars[2..5].iter().collect();
     let oid = pokeid::decode(&id_str)?;
     let id_canon: String = pokeid::encode(oid)?.iter().collect();
     let iv_digit = |c: char| -> Option<u8> {
         let c = if c == 'O' { '0' } else { c };
         c.to_digit(16).map(|d| d as u8)
     };
-    let iv = Ivs { atk: iv_digit(chars[3])?, def: iv_digit(chars[4])?, sta: iv_digit(chars[5])? };
+    let iv = Ivs { atk: iv_digit(chars[5])?, def: iv_digit(chars[6])?, sta: iv_digit(chars[7])? };
+    let fixed = format!("{}{id_canon}{}{}{}", purpose.letter(), hex(iv.atk), hex(iv.def), hex(iv.sta));
+    let got = if chars[8] == 'O' { '0' } else { chars[8] };
+    (got == check(&fixed)).then_some(Parsed { oid, iv, purpose }).or_else(|| parse_v1(&chars))
+}
+
+/// The first layout (25 Nov 2026, briefly installed): `<ID><IVs><purpose><check><info>`.
+fn parse_v1(chars: &[char]) -> Option<Parsed> {
+    if chars.len() < 8 {
+        return None;
+    }
+    let oid = pokeid::decode(&chars[0..3].iter().collect::<String>())?;
+    let id_canon: String = pokeid::encode(oid)?.iter().collect();
+    let d = |c: char| (if c == 'O' { '0' } else { c }).to_digit(16).map(|v| v as u8);
+    let iv = Ivs { atk: d(chars[3])?, def: d(chars[4])?, sta: d(chars[5])? };
     let purpose = Purpose::from_letter(chars[6])?;
     let fixed = format!("{id_canon}{}{}{}{}", hex(iv.atk), hex(iv.def), hex(iv.sta), purpose.letter());
-    let want = check(&fixed);
     let got = if chars[7] == 'O' { '0' } else { chars[7] };
-    (got == want).then_some(Parsed { oid, iv, purpose })
+    (got == check(&fixed)).then_some(Parsed { oid, iv, purpose })
 }
 
 #[cfg(test)]
@@ -209,8 +220,8 @@ mod tests {
         let i = input(0, 15, 15, Some(3), Some(41), 0);
         assert_eq!(auto_purpose(&i), Purpose::Pvp);
         let n = build(Purpose::Pvp, &i);
-        assert!(n.starts_with("CWQ0FFP"), "{n}");
-        assert!(n.ends_with("G3"), "{n}"); // U41 doesn't fit after G3 in 4 chars
+        assert!(n.starts_with("PPCWQ0FF"), "{n}");
+        assert!(n.ends_with("G3"), "{n}");
         assert!(n.chars().all(|c| c.is_ascii_alphanumeric()) && n.len() <= 12, "{n}");
     }
 
@@ -218,13 +229,14 @@ mod tests {
     fn purposes() {
         let hundo = input(15, 15, 15, None, None, flag::SHINY);
         assert_eq!(auto_purpose(&hundo), Purpose::Hundo);
-        assert!(build(Purpose::Hundo, &hundo).ends_with("100S"));
+        let h = build(Purpose::Hundo, &hundo);
+        assert!(h.starts_with("HHCWQFFF") && h.ends_with('S'), "{h}");
         let raid = input(15, 14, 13, Some(2000), Some(900), 0);
         assert_eq!(auto_purpose(&raid), Purpose::Raid);
         assert!(build(Purpose::Raid, &raid).ends_with("93"));
         let event_shiny = input(5, 3, 12, None, None, flag::SHINY | flag::EVENT);
         assert_eq!(auto_purpose(&event_shiny), Purpose::Collection);
-        assert!(build(Purpose::Collection, &event_shiny).starts_with("CWQ53CC"));
+        assert!(build(Purpose::Collection, &event_shiny).starts_with("CCCWQ53C"));
         assert_eq!(auto_purpose(&input(2, 5, 7, Some(3000), Some(3000), 0)), Purpose::Transfer);
     }
 
@@ -236,9 +248,20 @@ mod tests {
                     let i = NameInput { iv: Ivs { atk: a, def: d, sta: s }, great_rank: Some(12), ultra_rank: Some(345), flags: 31, oid };
                     let n = build(p, &i);
                     assert!(n.len() <= 12 && n.is_ascii(), "{n}");
+                    assert_eq!(&n[..2], format!("{0}{0}", p.letter()), "{n}");
                     assert_eq!(parse(&n), Some(Parsed { oid, iv: i.iv, purpose: p }), "{n}");
                 }
             }
+        }
+    }
+
+    /// The search prefix must never collide with a Pokémon name.
+    #[test]
+    fn purpose_prefix_is_unique() {
+        let g = crate::gamedata::embedded().unwrap();
+        for p in Purpose::ALL {
+            let prefix = format!("{0}{0}", p.letter()).to_lowercase();
+            assert!(!g.species.iter().any(|s| s.name.to_lowercase().starts_with(&prefix)), "{prefix}");
         }
     }
 
@@ -246,17 +269,16 @@ mod tests {
     fn ocr_noise() {
         let n = build(Purpose::Raid, &input(15, 14, 13, None, None, 0));
         let p = parse(&n).unwrap();
-        // Spaces / dots that OCR sometimes inserts are ignored; O read for 0 in the IVs is repaired.
-        assert_eq!(parse(&format!("{} {}", &n[..3], &n[3..])), Some(p));
+        assert_eq!(parse(&format!("{} {}", &n[..5], &n[5..])), Some(p));
+        assert_eq!(parse(&n.to_lowercase()), Some(p));
         let with_zero = build(Purpose::Pvp, &input(0, 15, 15, Some(3), None, 0));
         assert!(parse(&with_zero.replacen('0', "O", 1)).is_some());
-        // A real misread (one IV char wrong) is rejected by the check character.
         let mut bad: Vec<char> = n.chars().collect();
-        bad[4] = if bad[4] == 'E' { 'D' } else { 'E' };
+        bad[6] = if bad[6] == 'E' { 'D' } else { 'E' };
         assert_eq!(parse(&bad.into_iter().collect::<String>()), None);
-        // Ordinary nicknames don't parse.
+        // A name from the first layout still reads.
+        assert_eq!(parse("000FDEPTG40"), Some(Parsed { oid: 0, iv: Ivs { atk: 15, def: 13, sta: 14 }, purpose: Purpose::Pvp }));
         assert_eq!(parse("Swadloon"), None);
         assert_eq!(parse("SE"), None);
     }
 }
-

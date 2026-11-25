@@ -140,7 +140,7 @@ fun CaptureScreen(modifier: Modifier) {
                 Switch(copy, { copy = it; Prefs.setCopyNames(ctx, it) })
             }
             Text(
-                "Long-press the name in the game and paste. Example: CWQFDERC93L = ID CWQ, IVs 15/13/14 (hex F=15 … A=10), Raid, check letter C, 93%, Lucky.",
+                "Paste it as the nickname in the game. Example: RRCWQFDET93L = Raid (search \"RR\" in the game finds all raid keepers), ID CWQ, IVs 15/13/14 (hex F=15 … A=10), check letter T, 93%, Lucky. Search PP PvP · RR raid · HH hundo · CC collection · XX transfer · QQ undecided.",
                 style = MaterialTheme.typography.bodySmall,
             )
         }
