@@ -42,7 +42,7 @@ object FactsStore {
                     }, SQLiteDatabase.CONFLICT_REPLACE)
                     "friend" -> friend(db, f.getString("name"), now, ContentValues().apply {
                         f.optStringOrNull("nickname")?.let { put("nickname", it) }
-                        f.optStringOrNull("status")?.let { put("status", it) }
+                        f.optStringOrNull("status")?.let(::cleanStatus)?.let { put("status", it) }
                         put("gift_waiting", f.optBoolean("giftWaiting"))
                     })
                     "friendProfile" -> {
@@ -58,11 +58,13 @@ object FactsStore {
                     "gymBadge" -> gymBadge(db, f, now)
                     "gymName" -> gymName(db, f, now)
                     "buddy" -> buddy(db, f, now)
+                    "medal" -> medal(db, f, now)
                     "egg" -> eggs += f
                     "eggDetail" -> eggDetail(db, f, now)
                 }
             }
             if (eggs.isNotEmpty()) eggGrid(db, eggs, now)
+            if ((0 until facts.length()).any { facts.getJSONObject(it).getString("kind").startsWith("friend") }) mergeCutNames(db)
             if (searchTag != null) TagSync.onSearch(db, searchTag, searchFact.getInt("results"), cards, now)
             db.setTransactionSuccessful()
         } finally {
@@ -92,7 +94,7 @@ object FactsStore {
             // Trainer names are ASCII letters/digits: a clean reading replaces a garbled one.
             val stored = db.rawQuery("SELECT trainer_name FROM friend WHERE id = ?", arrayOf(id.toString()))
                 .use { c -> if (c.moveToFirst()) c.getString(0) else name }
-            if (stored != name && isClean(name) && !isClean(stored)) cv.put("trainer_name", name)
+            if (stored != name && isClean(name) && (!isClean(stored) || (name.length > stored.length && name.startsWith(stored, ignoreCase = true)))) cv.put("trainer_name", name)
             db.updateWithOnConflict("friend", cv, "id = ?", arrayOf(id.toString()), SQLiteDatabase.CONFLICT_IGNORE)
             return id
         }
@@ -112,6 +114,15 @@ object FactsStore {
             if (c.moveToFirst()) return c.getLong(0)
         }
         val key = Fuzzy.norm(name)
+        // Cut short at the end of the row ("Oathbre" → "Oathbreather").
+        if (key.length >= 5) {
+            db.rawQuery("SELECT id, trainer_name FROM friend", null).use { c ->
+                while (c.moveToNext()) {
+                    val other = Fuzzy.norm(c.getString(1))
+                    if (other.length != key.length && (other.startsWith(key) || key.startsWith(other)) && minOf(other.length, key.length) >= 5) return c.getLong(0)
+                }
+            }
+        }
         val allowed = if (key.length >= 8) 2 else 1
         return db.rawQuery("SELECT id, trainer_name FROM friend", null).use { c ->
             var best: Pair<Long, Int>? = null
@@ -121,6 +132,63 @@ object FactsStore {
             }
             best?.first
         }
+    }
+
+    /** Friends-list status lines; anything else is an OCR mix-up ("2+ days agd", "2+4"). */
+    private fun cleanStatus(s: String): String? {
+        val t = s.trim().replace(Regex("ag[do0]$"), "ago")
+        return t.takeIf { Regex("(?i)^(online|today|yesterday|\\d+\\+? days? ago)$").matches(it) }
+    }
+
+    /**
+     * A name read cut short ("Oathbre" for "Oathbreather") became a second friend. Fold any friend
+     * whose name is the start of another's (5+ characters) into the longer one, gifts included.
+     */
+    private fun mergeCutNames(db: SQLiteDatabase) {
+        // Saved statuses from before the check ("2+ days agd", "2+4"): fix or clear them.
+        db.rawQuery("SELECT id, status FROM friend WHERE status IS NOT NULL", null).use { c ->
+            while (c.moveToNext()) {
+                val fixed = cleanStatus(c.getString(1))
+                if (fixed != c.getString(1)) db.update("friend", ContentValues().apply { if (fixed == null) putNull("status") else put("status", fixed) }, "id = ?", arrayOf(c.getLong(0).toString()))
+            }
+        }
+        val rows = db.rawQuery("SELECT id, trainer_name FROM friend WHERE gone_at IS NULL", null)
+            .use { c -> buildList { while (c.moveToNext()) add(c.getLong(0) to c.getString(1)) } }
+        for ((id, name) in rows) {
+            if (name.length < 5) continue
+            val longer = rows.firstOrNull { it.first != id && it.second.length > name.length && it.second.lowercase().startsWith(name.lowercase()) } ?: continue
+            db.execSQL("UPDATE gift SET friend_id = ? WHERE friend_id = ?", arrayOf(longer.first, id))
+            // Keep what only the cut-short row knew.
+            db.execSQL(
+                """UPDATE friend SET
+                     nickname = COALESCE(nickname, (SELECT nickname FROM friend WHERE id = ?)),
+                     level = COALESCE(level, (SELECT level FROM friend WHERE id = ?)),
+                     last_gift_received = MAX(COALESCE(last_gift_received, 0), COALESCE((SELECT last_gift_received FROM friend WHERE id = ?), 0)),
+                     last_gift_sent = MAX(COALESCE(last_gift_sent, 0), COALESCE((SELECT last_gift_sent FROM friend WHERE id = ?), 0))
+                   WHERE id = ?""",
+                arrayOf(id, id, id, id, longer.first),
+            )
+            db.delete("friend", "id = ?", arrayOf(id.toString()))
+            db.delete("trainer_stat", "key LIKE ?", arrayOf("friend:$name:%"))
+            app.overpoke.capture.ActivityLog.add("Friends: \"$name\" was \"${longer.second}\" read cut short, merged")
+        }
+    }
+
+    /** A medal page: current progress and next goal; one snapshot a day for progress over time. */
+    private fun medal(db: SQLiteDatabase, f: JSONObject, now: Long) {
+        val name = f.getString("name")
+        val progress = f.getDouble("progress")
+        // Tapping a tier icon shows that tier as "complete" (gold coin, no goal). That must not
+        // replace a higher goal still being worked towards (Kanto gold vs 148/151 platinum).
+        val storedGoal = db.rawQuery("SELECT goal FROM medal WHERE name = ?", arrayOf(name))
+            .use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getInt(0) else null }
+        val goal = f.optIntOrNull("goal") ?: storedGoal?.takeIf { progress < it }
+        db.insertWithOnConflict("medal", null, ContentValues().apply {
+            put("name", name); put("progress", progress); goal?.let { put("goal", it) }; put("last_seen", now)
+        }, SQLiteDatabase.CONFLICT_REPLACE)
+        db.insertWithOnConflict("medal_snapshot", null, ContentValues().apply {
+            put("name", name); put("at", now / 86_400_000 * 86_400_000); put("progress", progress)
+        }, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
     private fun isClean(s: String) = s.isNotEmpty() && s.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }

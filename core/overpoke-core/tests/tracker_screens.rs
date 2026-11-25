@@ -6,7 +6,7 @@ use overpoke_core::screens::{read, Fact};
 fn facts(label: &str) -> Vec<Fact> {
     let p = format!("{}/tests/fixtures/screen_{label}.txt", env!("CARGO_MANIFEST_DIR"));
     // Fixture variants ("gym_detail_wrapped") use the screen label before the variant name.
-    let screen = ["gym_detail", "buddy_history"].into_iter().find(|s| label.starts_with(s)).unwrap_or(label);
+    let screen = ["gym_detail", "buddy_history", "medal_detail"].into_iter().find(|s| label.starts_with(s)).unwrap_or(label);
     read(screen, &parse_lines(&std::fs::read_to_string(p).unwrap()))
 }
 
@@ -256,4 +256,49 @@ fn grid_names_cut_short_by_ml_kit() {
     let f = read("gym_badges", &parse_lines(ocr));
     assert!(f.contains(&Fact::GymName { name: "Svatý obrázek Panny Marie s".into(), truncated: true }), "{f:?}");
     assert!(f.contains(&Fact::GymName { name: "Modern Art Statue on Ná".into(), truncated: true }), "{f:?}");
+}
+
+#[test]
+fn medals() {
+    assert_eq!(facts("medal_detail"), vec![Fact::Medal { name: "Jogger".into(), progress: 2844.6, goal: Some(10000) }]);
+    // Complete (number on the coin, no goal), an event medal (no number) and mid-swipe (cut title).
+    assert_eq!(facts("medal_detail_done"), vec![Fact::Medal { name: "Kanto".into(), progress: 148.0, goal: None }]);
+    assert!(facts("medal_detail_event").is_empty());
+    assert!(facts("medal_detail_swiping").is_empty());
+}
+
+const FRIEND_AT_REST: &str = "0.0477 0.0607 0.3029 0.0824\tFriendOne\n0.0482 0.0856 0.3409 0.1091\t\"20261114\"\n0.0608 0.5000 0.2801 0.5200\tLevel 29\n0.0578 0.5250 0.2638 0.5450\t107,004 XP\n0.4051 0.5087 0.7170 0.5205\tFRIENDSHIP LEVEL\n0.0899 0.6989 0.2895 0.7168\tSEND GIFT\n0.4337 0.7000 0.5663 0.7172\tTRADE\n0.3537 0.7585 0.6367 0.7704\tTOTAL ACTIVITY\n0.1000 0.8430 0.3500 0.8563\tDistance Walked\n0.7000 0.8430 0.8500 0.8563\t312.9\n";
+
+#[test]
+fn friend_page_checks() {
+    use overpoke_core::screens::content_label;
+    let l = parse_lines(FRIEND_AT_REST);
+    // Whatever the classifier guessed, the text says it's a friend's page…
+    assert_eq!(content_label(&l), Some("friend_profile"));
+    assert!(matches!(&read("friend_profile", &l)[..], [Fact::FriendProfile { name, level: Some(29), .. }, ..] if name == "FriendOne"));
+    // …and it's never read as the user's own profile.
+    assert!(read("profile_me", &l).iter().all(|f| !matches!(f, Fact::TrainerStat { .. })));
+    // Mid-swipe (everything shifted right): nothing is saved.
+    let shifted = FRIEND_AT_REST.replace("0.3537 0.7585 0.6367", "0.4277 0.7585 0.7106");
+    assert!(read("friend_profile", &parse_lines(&shifted)).is_empty());
+}
+
+/// ML Kit text for medal pages: the slash read as "1", and a mid-swipe frame.
+#[test]
+fn medals_ml_kit() {
+    let jogger = "0.4771 0.0772 0.6792 0.1055\tJogger\n0.3938 0.1177 0.7667 0.1365\tExplore 10,000 km.\n0.4125 0.2476 0.7396 0.2900\t2,844.6\n0.4958 0.2966 0.6625 0.3145\t110,000\n";
+    assert_eq!(read("medal_detail", &parse_lines(jogger)), vec![Fact::Medal { name: "Jogger".into(), progress: 2844.6, goal: Some(10000) }]);
+    let swipe = "0.0188 0.0763 0.7021 0.1045\tiny Pokémon Collector\n0.0896 0.1177 0.5833 0.1328\tCatch 100 XXS Pokémon.\n0.2792 0.2505 0.3833 0.2853\t31\n0.2854 0.2966 0.3833 0.3126\t/100\n0.9333 0.0772 0.9854 0.0998\tJu\n";
+    assert!(read("medal_detail", &parse_lines(swipe)).is_empty());
+    // Big "5" missed, "/20" read as "120": not a progress number (too small), so nothing.
+    let idol = "0.4695 0.0770 0.5981 0.1032\tldol\n0.1605 0.1166 0.9103 0.1381\tBecome Best Friends with 20 Trainers.\n0.4887 0.2965 0.5756 0.3154\t120\n";
+    assert!(read("medal_detail", &parse_lines(idol)).is_empty());
+    let idol = "0.4695 0.0770 0.5981 0.1032\tldol\n0.1605 0.1166 0.9103 0.1381\tBecome Best Friends with 20 Trainers.\n0.5048 0.2500 0.5659 0.2863\t5\n0.4887 0.2965 0.5756 0.3154\t120\n";
+    assert_eq!(read("medal_detail", &parse_lines(idol)), vec![Fact::Medal { name: "Idol".into(), progress: 5.0, goal: Some(20) }]);
+}
+
+#[test]
+fn friend_scrolled_name_off_screen() {
+    let ocr = FRIEND_AT_REST.replace("FriendOne", "& Raichu").replace("\"20261114\"", "Level 57");
+    assert!(read("friend_profile", &parse_lines(&ocr)).iter().all(|f| !matches!(f, Fact::FriendProfile { .. })));
 }

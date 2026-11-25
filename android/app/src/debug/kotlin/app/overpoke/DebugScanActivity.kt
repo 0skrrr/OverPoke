@@ -54,8 +54,11 @@ class DebugScanActivity : Activity() {
                 } else if (label == "encounter") {
                     summary = "encounter: " + NativeCore.scanEncounter(lines, "wild", "normal,rock")
                 } else if (label.isNotEmpty()) {
-                    val facts = org.json.JSONArray(NativeCore.scanFacts(label, lines))
-                    if (label == "gym_detail") {
+                    // Same as the capture service: the text can overrule the guessed screen.
+                    val real = NativeCore.contentLabel(lines).ifEmpty { label }
+                    val facts = org.json.JSONArray(NativeCore.scanFacts(real, lines))
+                    if (real == "friend_profile") app.overpoke.capture.FriendLevel.fill(ocr, scaled, lines, facts)
+                    if (real == "gym_detail") {
                         val px = java.nio.ByteBuffer.allocateDirect(scaled.byteCount).also { scaled.copyPixelsToBuffer(it) }
                         val tier = NativeCore.gymTier(lines, px, scaled.width, scaled.height, scaled.rowBytes, 4)
                         for (i in 0 until facts.length()) facts.getJSONObject(i).takeIf { it.getString("kind") == "gymBadge" }?.put("tier", tier)

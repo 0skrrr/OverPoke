@@ -200,8 +200,12 @@ class CaptureService : Service() {
         val summary = try {
             val plane = image.planes[0]
             val lines = ocr.read(bmp)
-            val json = NativeCore.scanScreen(lines, plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride)
-            if (json == "null") scrolledSummary(lines)
+            // The text can overrule the classifier: a friend whose buddy is a big legendary looks
+            // like a Pokémon page in the thumbnail, but only a friend's page says "FRIENDSHIP LEVEL".
+            val other = NativeCore.contentLabel(lines)
+            val json = if (other.isNotEmpty()) "" else NativeCore.scanScreen(lines, plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride)
+            if (other.isNotEmpty()) trackerSummary(image, bmp, other, lines)
+            else if (json == "null") scrolledSummary(lines)
             else {
                 val saved = PokemonStore.save(this, org.json.JSONObject(json))
                 if (saved.rowId >= 0) current = Current(saved.rowId, saved.speciesId, saved.speciesName, saved.summary, SystemClock.uptimeMillis())
@@ -332,8 +336,11 @@ class CaptureService : Service() {
         val bmp = toBitmap(image)
         val source = if (now - lastRocketSeen < ROCKET_WINDOW_MS) "shadow" else "wild"
         val summary = try {
-            val json = NativeCore.scanEncounter(ocr.read(bmp), source, Prefs.boostedTypes(this))
-            if (json == "null") "● encounter" else {
+            val text = ocr.read(bmp)
+            val other = NativeCore.contentLabel(text)
+            val json = if (other.isNotEmpty()) "" else NativeCore.scanEncounter(text, source, Prefs.boostedTypes(this))
+            if (other.isNotEmpty()) trackerSummary(image, bmp, other, text)
+            else if (json == "null") "● encounter" else {
                 val e = org.json.JSONObject(json)
                 val lv = if (e.getDouble("minLevel") == e.getDouble("maxLevel")) "L%.0f".format(e.getDouble("minLevel"))
                 else "L%.0f–%.0f".format(e.getDouble("minLevel"), e.getDouble("maxLevel"))
@@ -354,11 +361,25 @@ class CaptureService : Service() {
         main.post { bubble?.text = summary }
     }
 
-    private fun scanTracker(image: android.media.Image, label: String) {
+    private fun scanTracker(image: android.media.Image, guessed: String) {
         val bmp = toBitmap(image)
         val summary = try {
             val text = ocr.read(bmp)
+            trackerSummary(image, bmp, NativeCore.contentLabel(text).ifEmpty { guessed }, text)
+        } catch (e: Exception) {
+            android.util.Log.w("OverPoke", "tracker scan failed", e)
+            "● $guessed"
+        } finally {
+            bmp.recycle()
+        }
+        ActivityLog.add(summary.removePrefix("● ").replace("\n", " · "))
+        main.post { bubble?.text = summary }
+    }
+
+    /** Reads and saves a tracker screen from text already read off `bmp`. Returns the bubble text. */
+    private fun trackerSummary(image: android.media.Image, bmp: Bitmap, label: String, text: String): String {
             val facts = org.json.JSONArray(NativeCore.scanFacts(label, text))
+            if (label == "friend_profile") FriendLevel.fill(ocr, bmp, text, facts)
             // Gym badge tier is the frame colour: read from this frame's pixels.
             if (label == "gym_detail" && facts.length() > 0) {
                 val plane = image.planes[0]
@@ -374,16 +395,9 @@ class CaptureService : Service() {
                 }
             }
             val n = FactsStore.save(this, facts)
-            if (n == 0) "● $label" else "● $label  ✓ $n saved"
-        } catch (e: Exception) {
-            android.util.Log.w("OverPoke", "tracker scan failed", e)
-            "● $label"
-        } finally {
-            bmp.recycle()
-        }
-        ActivityLog.add(summary.removePrefix("● ").replace("\n", " · "))
-        main.post { bubble?.text = summary }
+            return if (n == 0) "● $label" else "● $label  ✓ $n saved"
     }
+
 
     private fun saveFrame(image: android.media.Image, res: FrameResult, dir: java.io.File, prefix: String) {
         val bmp = toBitmap(image)

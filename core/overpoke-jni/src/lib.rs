@@ -200,6 +200,12 @@ pub extern "system" fn Java_app_overpoke_core_NativeCore_gymTier(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_contentLabel(mut env: JNIEnv, _c: JClass, ocr: JString) -> jstring {
+    let ocr = arg(&mut env, &ocr);
+    ret(&env, query::content_label(&ocr))
+}
+
+#[no_mangle]
 pub extern "system" fn Java_app_overpoke_core_NativeCore_scanFacts(mut env: JNIEnv, _c: JClass, label: JString, ocr: JString) -> jstring {
     let label = arg(&mut env, &label);
     let ocr = arg(&mut env, &ocr);

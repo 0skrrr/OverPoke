@@ -30,7 +30,7 @@ import app.overpoke.data.Db
 private data class Ctr(val key: String, val value: Int, val max: Int?)
 
 private enum class TrainerTab(val label: String) {
-    Overview("Overview"), Friends("Friends"), Gifts("Gifts"), Items("Items"), Eggs("Eggs"), Gyms("Gym badges"), Buddies("Buddies")
+    Overview("Overview"), Friends("Friends"), Gifts("Gifts"), Items("Items"), Eggs("Eggs"), Gyms("Gym badges"), Medals("Medals"), Buddies("Buddies")
 }
 
 private fun <T> Cursor.rows(map: Cursor.() -> T): List<T> = use { buildList { while (moveToNext()) add(map()) } }
@@ -52,6 +52,7 @@ fun TrainerScreen(modifier: Modifier) {
             TrainerTab.Items -> Items()
             TrainerTab.Eggs -> Eggs()
             TrainerTab.Gyms -> Gyms()
+            TrainerTab.Medals -> Medals()
             TrainerTab.Buddies -> Buddies()
         }
     }
@@ -231,6 +232,48 @@ private fun Gyms() {
                 r[5]?.let { Text("🛡 Your Pokémon is defending here: $it (seen ${ago(r[6]?.toLong())})", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
                 val nums = listOfNotNull(r[2]?.let { "$it victories" }, r[3]?.let { "defended $it" }, r[4]?.let { "$it treats" })
                 Text((nums + "seen ${ago(r[8]?.toLong())}").joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+            }
+            HorizontalDivider()
+        }
+    }
+}
+
+@Composable
+private fun Medals() {
+    val db = Db.get(LocalContext.current).readableDatabase
+    // Closest to their next goal first; completed medals last.
+    val rows = remember {
+        db.rawQuery(
+            """SELECT m.name, m.progress, m.goal, m.last_seen,
+                      (SELECT s.progress FROM medal_snapshot s WHERE s.name = m.name ORDER BY s.at ASC LIMIT 1),
+                      (SELECT MIN(s.at) FROM medal_snapshot s WHERE s.name = m.name)
+               FROM medal m ORDER BY m.goal IS NULL, CAST(m.progress AS REAL) / m.goal DESC""",
+            null,
+        ).rows { listOf(getString(0), getDouble(1).toString(), if (isNull(2)) null else getInt(2).toString(), getLong(3).toString(), if (isNull(4)) null else getDouble(4).toString(), if (isNull(5)) null else getLong(5).toString()) }
+    }
+    if (rows.isEmpty()) { Hint("Open Profile → Medals and tap through your medals once."); return }
+    fun fmt(v: Double) = if (v % 1.0 == 0.0) "%,d".format(v.toLong()) else "%,.1f".format(v)
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        item { Text("${rows.size} medals", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(vertical = 8.dp)) }
+        items(rows.size) { i ->
+            val r = rows[i]
+            val progress = r[1]!!.toDouble()
+            val goal = r[2]?.toDouble()
+            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                Row {
+                    Text(r[0]!!, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text(if (goal == null) "${fmt(progress)} ✓ complete" else "${fmt(progress)} / ${fmt(goal)}", style = MaterialTheme.typography.labelLarge)
+                }
+                if (goal != null) {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { (progress / goal).toFloat().coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    )
+                }
+                // Gained since first seen, once there's history.
+                val first = r[4]?.toDouble()
+                val gained = if (first != null && progress > first) " · +${fmt(progress - first)} since ${ago(r[5]?.toLong())}" else ""
+                Text("seen ${ago(r[3]?.toLong())}$gained", style = MaterialTheme.typography.bodySmall)
             }
             HorizontalDivider()
         }

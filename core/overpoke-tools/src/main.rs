@@ -138,6 +138,9 @@ fn main() -> ExitCode {
             println!("{:?}", overpoke_core::badges::gym_tier(img.as_raw(), w as usize, h as usize, w as usize * 4, 4, &lines));
             Ok(())
         }),
+        Some("content") if args.len() == 3 => std::fs::read_to_string(&args[2]).map_err(|e| e.to_string()).map(|t| {
+            println!("{}", overpoke_core::screens::content_label(&overpoke_core::detail::parse_lines(&t)).unwrap_or("-"));
+        }),
         Some("facts") if args.len() == 4 => std::fs::read_to_string(&args[3]).map_err(|e| e.to_string()).map(|t| {
             let lines = overpoke_core::detail::parse_lines(&t);
             for f in overpoke_core::screens::read(&args[2], &lines) {

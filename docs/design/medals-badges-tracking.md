@@ -1,7 +1,6 @@
 # OverPoke: Medals, Gym Badges & Trainer Stats
 
-Status: gym badges and Buddy History implemented (2026-11-25); medals still need a real medal
-detail frame. Read-only, as always.
+Status: gym badges, medals and Buddy History implemented (2026-11-25). Read-only, as always.
 
 ## Implemented
 - **Gym badge page** (`gym_detail`): name (wrapped titles joined), victories, time defended,
@@ -16,7 +15,21 @@ detail frame. Read-only, as always.
 - **Buddy History** (`buddy_history`): days together, last time together, caught date and place,
   walk km, treats, play, battles, snapshots, new places, routes. The two scroll halves are merged
   per species; the species must be a real Pokémon name.
-- Trainer tab → "Gym badges" (gyms with a defender first, then by tier) and "Buddies".
+- **Medal page** (`medal_detail`): name, progress (km medals keep decimals), next goal; one
+  snapshot a day for "gained since". ML Kit reads the slash of "/10,000" as "1": a goal line
+  without the slash counts only if dropping that "1" gives the number the description names.
+  The progress must be large digits (or the smaller number on a completed medal's coin, lower
+  down); mid-swipe frames (two titles, or one cut by the edge) and event medals are skipped. A
+  tier view showing a lower tier as complete never replaces a higher goal.
+- Trainer tab → "Gym badges" (gyms with a defender first, then by tier), "Medals" (closest to the
+  next goal first) and "Buddies".
+
+## Screens judged by their text
+The thumbnail classifier confuses pages whose look varies (a friend's buddy, team colour,
+background). After OCR, `screens::content_label` overrules it: "FRIENDSHIP LEVEL" → friend
+profile, "TOTAL GYM ACTIVITY" → gym badge page, "TOTAL DAYS SPENT TOGETHER" → Buddy History,
+ME/FRIENDS/SOCIAL tabs → own profile. The own-profile reader also refuses pages without those
+tabs, so a friend's "Distance Walked" can never become the user's.
 
 ## 1. What to track
 

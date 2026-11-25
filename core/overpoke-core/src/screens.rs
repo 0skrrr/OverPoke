@@ -39,6 +39,9 @@ pub enum Fact {
     /// A name in the gym badge grid; long names end in "..." (`truncated`).
     GymName { name: String, truncated: bool },
     /// Buddy History page (either scroll half). `species` is the name the game shows, upper case.
+    /// A medal page: name, current progress (km medals have decimals) and the next goal. `goal`
+    /// is `None` when the medal is complete (only the number is shown).
+    Medal { name: String, progress: f64, goal: Option<u32> },
     BuddyHistory {
         species: String,
         days: Option<u32>,
@@ -214,9 +217,19 @@ fn has_profile_tabs(lines: &[Line]) -> bool {
     tab("ME") && tab("SOCIAL")
 }
 
+/// A friend's page at rest: "TOTAL ACTIVITY" (or, when scrolled up, "FRIENDSHIP LEVEL") sits where
+/// it does on a still page. While swiping between friends two pages are half visible and their
+/// numbers would mix.
+fn friend_page_at_rest(lines: &[Line]) -> bool {
+    if let Some(t) = lines.iter().find(|l| up(&l.text).replace(' ', "") == "TOTALACTIVITY") {
+        return (t.cx() - 0.5).abs() < 0.03;
+    }
+    lines.iter().find(|l| up(&l.text).replace(' ', "").contains("FRIENDSHIPLEVEL")).is_some_and(|f| (f.l - 0.405).abs() < 0.03)
+}
+
 pub fn friend_profile(lines: &[Line]) -> Vec<Fact> {
     // The user's own profile looks similar but has the tab bar: never save it as a friend.
-    if has_profile_tabs(lines) {
+    if has_profile_tabs(lines) || !friend_page_at_rest(lines) {
         return vec![];
     }
     let top: Vec<&Line> = {
@@ -224,7 +237,8 @@ pub fn friend_profile(lines: &[Line]) -> Vec<Fact> {
         v.sort_by(|a, b| a.t.total_cmp(&b.t));
         v
     };
-    let Some(name) = top.first() else { return vec![] };
+    // Scrolled a little: the name is off-screen and the buddy line ("& Raichu") is the top line.
+    let Some(name) = top.first().filter(|n| !n.text.trim_start().starts_with('&')) else { return vec![] };
     let nickname = top.get(1).and_then(|l| strip_quotes(&l.text));
     let level = lines.iter().find_map(|l| up(&l.text).strip_prefix("LEVEL ").and_then(num)).map(|v| v as u32);
     let xp = lines.iter().find(|l| up(&l.text).ends_with(" XP")).and_then(|l| num(&l.text));
@@ -312,8 +326,13 @@ pub fn egg_detail(lines: &[Line]) -> Vec<Fact> {
 
 pub fn profile_me(lines: &[Line]) -> Vec<Fact> {
     let mut out = Vec::new();
+    // A friend's page has the same "Distance Walked" / "Pokémon Caught" rows: never take those
+    // as the user's own. Only the user's profile has the ME / FRIENDS / SOCIAL tabs.
+    if !has_profile_tabs(lines) {
+        return out;
+    }
     // The trainer name, just below the tab bar (so the app can tell the user apart from friends).
-    if has_profile_tabs(lines) {
+    {
         let name = lines.iter().filter(|l| l.t > 0.1 && l.t < 0.2 && l.l < 0.2).min_by(|a, b| a.t.total_cmp(&b.t));
         if let Some(n) = name.filter(|n| n.text.trim().chars().all(|c| c.is_ascii_alphanumeric()) && n.text.trim().len() >= 3) {
             out.push(Fact::TrainerStat { key: "name".into(), value: n.text.trim().to_string() });
@@ -519,6 +538,88 @@ pub fn buddy_history(lines: &[Line]) -> Vec<Fact> {
     vec![Fact::BuddyHistory { species, days, last_together, caught_date, caught_place, activities }]
 }
 
+fn number(s: &str) -> Option<f64> {
+    let t: String = s.chars().filter(|c| c.is_ascii_digit() || *c == '.').collect();
+    if t.is_empty() || !s.trim().chars().all(|c| c.is_ascii_digit() || ",. ".contains(c)) { None } else { t.parse().ok() }
+}
+
+/// A medal page: title, description, the big progress number and "/goal" under it.
+pub fn medal_detail(lines: &[Line]) -> Vec<Fact> {
+    // The big number: digits only, in the upper middle of the page.
+    // Large digits only ("/20" under a missed "5" must not pass for the progress), except the
+    // smaller number on a completed medal's coin, which sits lower down.
+    let Some(big) = lines
+        .iter()
+        .filter(|l| l.t > 0.2 && l.t < 0.45 && (l.b - l.t > 0.025 || l.t > 0.35) && number(&l.text).is_some())
+        .min_by(|a, b| a.t.total_cmp(&b.t))
+    else {
+        return vec![];
+    };
+    let progress = number(&big.text).unwrap();
+    // The title above, in the same column. Mid-swipe the neighbouring medal's title shows at the
+    // edge too, or this one is cut by it: skip those frames.
+    let titles: Vec<&Line> = lines.iter().filter(|l| l.t > 0.05 && l.t < 0.11).collect();
+    if titles.len() != 1 {
+        return vec![];
+    }
+    let title = titles[0];
+    if title.l < 0.03 || title.r > 0.97 || (title.cx() - big.cx()).abs() > 0.15 || title.text.chars().filter(|c| c.is_alphabetic()).count() < 3 {
+        return vec![];
+    }
+    // The description names the next goal ("Explore 10,000 km.").
+    let described: Vec<f64> = lines
+        .iter()
+        .filter(|l| l.t > title.b - 0.005 && l.b < big.t)
+        .flat_map(|l| l.text.split_whitespace().filter_map(|w| number(w.trim_end_matches(['.', ',']))).collect::<Vec<_>>())
+        .collect();
+    // "/10,000" under the big number. ML Kit reads the slash as "1" ("110,000"): then the goal is
+    // what's left once it's dropped, if the description agrees.
+    let goal = lines
+        .iter()
+        .find(|l| l.t > big.t && l.t - big.b < 0.02 && (l.cx() - big.cx()).abs() < 0.08)
+        .and_then(|l| {
+            let t = l.text.trim();
+            if let Some(rest) = t.strip_prefix('/') {
+                return number(rest.trim());
+            }
+            let rest = t.strip_prefix(['1', 'l', 'I', '|'])?;
+            number(rest).filter(|g| described.contains(g))
+        })
+        .map(|g| g as u32);
+    // A completed medal shows only the number (on the coin). It must reach the count its
+    // description names ("Register 100 Pokémon…"); event medals show a year ("February 2024").
+    if goal.is_none() {
+            match described.first().copied() {
+            Some(c) if !(1990.0..=2100.0).contains(&c) && progress >= c => {}
+            _ => return vec![],
+        }
+    }
+    // Titles are capitalised: a leading lowercase "l" is a misread "I" ("ldol" → "Idol").
+    let name = title.text.trim();
+    let name = if let Some(rest) = name.strip_prefix('l') { format!("I{rest}") } else { name.to_string() };
+    vec![Fact::Medal { name, progress, goal }]
+}
+
+/// The screen a page really is, judged by its text (more reliable than the thumbnail classifier
+/// for pages whose look varies a lot: a friend's buddy, team colour and background). Never a
+/// Pokémon detail page: that one stays with the classifier.
+pub fn content_label(lines: &[Line]) -> Option<&'static str> {
+    let has = |t: &str| lines.iter().any(|l| up(&l.text).replace(' ', "").contains(t));
+    if has_profile_tabs(lines) && (has("TOTALACTIVITY") || has("DISTANCEWALKED") || has("WEEKLYPROGRESS")) {
+        return Some("profile_me");
+    }
+    if has("FRIENDSHIPLEVEL") || has("REMOVEFRIEND") || (has("SENDGIFT") && has("TRADE") && has("TOTALACTIVITY")) {
+        return Some("friend_profile");
+    }
+    if has("TOTALGYMACTIVITY") {
+        return Some("gym_detail");
+    }
+    if has("TOTALDAYSSPENTTOGETHER") || has("ACTIVITIESWITHTHIS") {
+        return Some("buddy_history");
+    }
+    None
+}
+
 /// All facts for a screen label (from the classifier).
 pub fn read(label: &str, lines: &[Line]) -> Vec<Fact> {
     let mut out = counters(lines);
@@ -536,6 +637,7 @@ pub fn read(label: &str, lines: &[Line]) -> Vec<Fact> {
         "gym_detail" => gym_detail(lines),
         "gym_badges" => gym_badges(lines),
         "buddy_history" => buddy_history(lines),
+        "medal_detail" => medal_detail(lines),
         "storage_grid" | "storage_search" => {
             let mut v = storage_grid(lines);
             v.extend(storage_search(lines));
