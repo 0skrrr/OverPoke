@@ -176,8 +176,8 @@ impl GameData {
     /// All species/forms whose display name matches an OCR'd name.
     /// Matching ignores case, spaces and punctuation ("Mr. Mime" == "mrmime").
     pub fn species_by_name(&self, name: &str) -> Vec<&Species> {
-        let key = normalize(name);
-        self.species.iter().filter(|s| normalize(base_name(&s.name)) == key).collect()
+        let key = nidoran(&normalize(name));
+        self.species.iter().filter(|s| normalize(base_name(&s.name)) == key || (key == "nidoran" && normalize(base_name(&s.name)).starts_with("nidoran"))).collect()
     }
 
     /// Types boosted by a weather condition (e.g. "CLEAR", "RAINY").
@@ -381,6 +381,18 @@ struct Indexes {
 }
 
 /// "Raichu (Alolan)" → "Raichu": OCR only ever sees the species name.
+/// "Nidoran♀" / "Nidoran♂" on screen; the data says "Nidoran Female" / "Nidoran Male". OCR turns
+/// ♀ into f, P, S, Q, 9… and ♂ into d, o, m…; anything else stays plain "nidoran" (both: the
+/// size then tells them apart, a female is 7 kg / 0.4 m, a male 9 kg / 0.5 m).
+pub fn nidoran(key: &str) -> String {
+    let Some(rest) = key.strip_prefix("nidoran") else { return key.to_string() };
+    match rest {
+        "female" | "f" | "p" | "s" | "q" | "9" | "e" => "nidoranfemale".into(),
+        "male" | "m" | "d" | "o" | "c" | "3" => "nidoranmale".into(),
+        _ => "nidoran".into(),
+    }
+}
+
 fn base_name(display: &str) -> &str {
     display.split(" (").next().unwrap_or(display)
 }

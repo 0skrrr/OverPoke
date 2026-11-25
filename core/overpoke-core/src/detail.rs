@@ -44,6 +44,7 @@ impl Line {
 pub fn latinize(s: &str) -> String {
     s.chars()
         .map(|c| match c {
+            'З' | 'з' => '3',
             'А' | 'Α' => 'A',
             'В' | 'Β' => 'B',
             'С' | 'Ϲ' => 'C',
@@ -291,6 +292,12 @@ fn candidate_species(gd: &'static GameData, page: &DetailPage, species_hint: Opt
     }
     if out.is_empty() {
         if let Some(c) = &page.candy {
+            // "NIDORAN P CANDY" (♀ misread) → FAMILY_NIDORAN_FEMALE.
+            let c = &match crate::gamedata::nidoran(&crate::gamedata::normalize(c)).as_str() {
+                "nidoranfemale" => "NIDORAN FEMALE".to_string(),
+                "nidoranmale" => "NIDORAN MALE".to_string(),
+                _ => c.clone(),
+            };
             let family = format!("FAMILY_{}", c.replace(['.', '\''], "").replace([' ', '-'], "_"));
             out = gd.species.iter().filter(|s| s.family == family).collect();
             // Pokémon that never evolve (Sableye, Tauros, most legendaries) have no family in the

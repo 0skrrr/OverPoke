@@ -174,11 +174,16 @@ class CaptureService : Service() {
                 if (label != lastLabel || res.changed) {
                     if (scanPendingSince == 0L) scanPendingSince = now
                 }
-                if (scanPendingSince != 0L && (!res.changed || now - scanPendingSince > SETTLE_MS) && now - lastScan > MIN_SCAN_GAP_MS) {
+                // Pokémon pages: shorter waits, so the name is copied sooner (the appraisal bars are
+                // guarded against mid-animation reads in scanDetail instead).
+                val pokemonPage = label == DETAIL || label == APPRAISAL
+                val settle = if (pokemonPage) SETTLE_POKEMON_MS else SETTLE_MS
+                val gap = if (pokemonPage) MIN_SCAN_GAP_POKEMON_MS else MIN_SCAN_GAP_MS
+                if (scanPendingSince != 0L && (!res.changed || now - scanPendingSince > settle) && now - lastScan > gap) {
                     scanPendingSince = 0L
                     lastScan = now
                     when (label) {
-                        DETAIL, APPRAISAL -> scanDetail(it)
+                        DETAIL, APPRAISAL -> scanDetail(it, stable = !res.changed)
                         ENCOUNTER -> scanEncounter(it, now)
                         else -> scanTracker(it, label)
                     }
@@ -202,7 +207,10 @@ class CaptureService : Service() {
         return Bitmap.createBitmap(padded, 0, 0, image.width, image.height).also { padded.recycle() }
     }
 
-    private fun scanDetail(image: android.media.Image) {
+    /** Appraisal bars from the last read taken while the screen was still moving. */
+    private var unconfirmedBars: String? = null
+
+    private fun scanDetail(image: android.media.Image, stable: Boolean = true) {
         main.post { bubble?.text = "● reading…" }
         val bmp = toBitmap(image)
         val summary = try {
@@ -216,6 +224,7 @@ class CaptureService : Service() {
             // Blanche/Candela/Spark's appraisal intro covers the page for a moment.
             else if (json == "null" && lines.contains("available to analyze")) "● appraising…"
             else if (json == "null") scrolledSummary(lines)
+            else if (barsStillFilling(json, stable)) "● appraising…"
             else {
                 val saved = PokemonStore.save(this, org.json.JSONObject(json))
                 if (saved.rowId >= 0) current = Current(saved.rowId, saved.speciesId, saved.speciesName, saved.summary, SystemClock.uptimeMillis())
@@ -244,6 +253,19 @@ class CaptureService : Service() {
         }
         ActivityLog.add(summary.removePrefix("● ").replace("\n", " · "))
         main.post { bubble?.text = summary }
+    }
+
+    /**
+     * The appraisal bars fill up as an animation: a read taken while the screen still moves may
+     * see them half full. Such a read only counts once the next read shows the same bars; a read
+     * of a still screen counts at once.
+     */
+    private fun barsStillFilling(json: String, stable: Boolean): Boolean {
+        val bars = org.json.JSONObject(json).optJSONArray("appraisal")?.toString() ?: run { unconfirmedBars = null; return false }
+        if (stable || bars == unconfirmedBars) { unconfirmedBars = null; return false }
+        unconfirmedBars = bars
+        scanPendingSince = SystemClock.uptimeMillis()  // read again right away
+        return true
     }
 
     /** Returns false if Android refused (some versions limit background clipboard access). */
@@ -506,6 +528,8 @@ class CaptureService : Service() {
         private val ROCKET_LABELS = setOf("rocket_battle", "rocket_vs", "rocket_leader", "rocket_summary")
         private const val ROCKET_WINDOW_MS = 3 * 60 * 1000L
         private const val SETTLE_MS = 600L
+        private const val SETTLE_POKEMON_MS = 350L
+        private const val MIN_SCAN_GAP_POKEMON_MS = 400L
         private const val MIN_SCAN_GAP_MS = 700L
         private val SCAN_LABELS = setOf(
             DETAIL, APPRAISAL, ENCOUNTER, "weather", "tags", "friends_list", "friend_profile", "gift_open", "items", "eggs",

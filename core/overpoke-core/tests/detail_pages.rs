@@ -206,3 +206,17 @@ fn appraisal_keeps_regional_form() {
     let page = lines("detail_alolan_raichu_page");
     assert_eq!(resolve_prefer(g, &page, None, None, Some("raichu")).unwrap().species.id, "raichu_alolan");
 }
+
+/// Nidoran♀: OCR turns ♀ into "f", "P", "S"… ("Nidoran f", "NIDORAN P CANDY"); the data calls it
+/// "Nidoran Female". Also "CPЗ44" with a Cyrillic З for 3.
+#[test]
+fn nidoran_female() {
+    let g = embedded().unwrap();
+    for f in ["detail_nidoran_female", "detail_nidoran_female_appraisal"] {
+        let s = resolve(g, &lines(f)).unwrap_or_else(|| panic!("{f}"));
+        assert_eq!(s.species.id, "nidoran_female", "{f}");
+    }
+    assert_eq!(g.species_by_name("Nidoran d")[0].id, "nidoran_male");
+    // Unclear symbol: both stay possible.
+    assert!(g.species_by_name("Nidoran +").len() >= 2);
+}
