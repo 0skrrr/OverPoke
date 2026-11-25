@@ -30,7 +30,10 @@ object NativeCore {
     /** Encounter-screen IV estimate. source: wild|shadow|raid|research; boosted: "normal,rock" or "". */
     @JvmStatic external fun scanEncounter(ocr: String, source: String, boosted: String): String
     /** Nickname suggestion JSON {name, purpose, purposeName}. purpose: letter or "" for automatic. */
-    @JvmStatic external fun suggestName(atk: Int, def: Int, sta: Int, great: Int, ultra: Int, flags: Int, oid: Int, purpose: String): String
+    @JvmStatic external fun suggestName(
+        atk: Int, def: Int, sta: Int, great: Int, ultra: Int, flags: Int, oid: Int, purpose: String,
+        xxBelow: Int, raidMin: Int, pvpLimit: Int, keepSpecial: Boolean,
+    ): String
     @JvmStatic external fun parseName(name: String): String
     /** OverPoke names visible anywhere in the OCR lines: JSON array of {oid, iv, purpose}. */
     @JvmStatic external fun findNames(ocr: String): String

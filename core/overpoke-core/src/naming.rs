@@ -108,21 +108,49 @@ fn check(fixed: &str) -> char {
     CROCKFORD[(sum % 32) as usize] as char
 }
 
-/// Automatic purpose. Trade and Buddy are only ever chosen by the user.
+/// The user's thresholds for the automatic purpose (Capture → Nicknames in the app).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rules {
+    /// IV % below this → XX (transfer / trade away). Default 60.
+    pub xx_below_pct: u8,
+    /// IV % at or above this → RR (raid attacker). Default 91 (41/45).
+    pub raid_min_pct: u8,
+    /// Great/Ultra League rank at or below this → PP. Default 50.
+    pub pvp_rank_limit: u16,
+    /// Shiny / lucky / shadow / purified / event Pokémon become CC (collection) instead of XX.
+    pub keep_special: bool,
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        Rules { xx_below_pct: 60, raid_min_pct: 91, pvp_rank_limit: PVP_RANK_LIMIT, keep_special: true }
+    }
+}
+
+/// Automatic purpose with the default thresholds. Trade and Buddy are only chosen by the user.
 pub fn auto_purpose(input: &NameInput) -> Purpose {
+    auto_purpose_with(input, &Rules::default())
+}
+
+/// Automatic purpose, in priority order: hundo/nundo → good PvP rank → raid IV → special
+/// (if kept) → below the XX threshold → undecided.
+pub fn auto_purpose_with(input: &NameInput, r: &Rules) -> Purpose {
     let iv = input.iv;
     let total = iv.atk as u32 + iv.def as u32 + iv.sta as u32;
-    let pvp = |r: Option<u16>| r.is_some_and(|r| r <= PVP_RANK_LIMIT);
+    let pct = total as f32 * 100.0 / 45.0;
+    let pvp = |rank: Option<u16>| rank.is_some_and(|rank| rank <= r.pvp_rank_limit);
     if total == 45 || total == 0 {
         Purpose::Hundo
     } else if pvp(input.great_rank) || pvp(input.ultra_rank) {
         Purpose::Pvp
-    } else if total >= 41 {
+    } else if pct >= r.raid_min_pct as f32 {
         Purpose::Raid
+    } else if input.flags != 0 && r.keep_special {
+        Purpose::Collection
+    } else if pct < r.xx_below_pct as f32 {
+        Purpose::Transfer
     } else if input.flags != 0 {
         Purpose::Collection
-    } else if total <= 27 {
-        Purpose::Transfer
     } else {
         Purpose::Undecided
     }
@@ -239,6 +267,23 @@ mod tests {
         assert_eq!(auto_purpose(&event_shiny), Purpose::Collection);
         assert!(build(Purpose::Collection, &event_shiny).starts_with("CCCWQ53C"));
         assert_eq!(auto_purpose(&input(2, 5, 7, Some(3000), Some(3000), 0)), Purpose::Transfer);
+    }
+
+    #[test]
+    fn user_thresholds() {
+        // "Anything under 90% is XX."
+        let r = Rules { xx_below_pct: 90, ..Rules::default() };
+        let p = |a, d, s, f| auto_purpose_with(&input(a, d, s, None, None, f), &r);
+        assert_eq!(p(13, 13, 13, 0), Purpose::Transfer); // 86.7%
+        assert_eq!(p(14, 13, 13, 0), Purpose::Transfer); // 88.9%
+        assert_eq!(p(14, 13, 14, 0), Purpose::Raid); // 91.1% ≥ raid threshold
+        assert_eq!(p(5, 3, 12, flag::SHINY), Purpose::Collection); // special kept
+        let strict = Rules { xx_below_pct: 90, raid_min_pct: 95, ..Rules::default() };
+        assert_eq!(auto_purpose_with(&input(14, 13, 14, None, None, 0), &strict), Purpose::Undecided); // 91%: between
+        let no_keep = Rules { keep_special: false, ..r };
+        assert_eq!(auto_purpose_with(&input(5, 3, 12, None, None, flag::SHINY), &no_keep), Purpose::Transfer);
+        // A good PvP rank wins over a low IV %.
+        assert_eq!(auto_purpose_with(&input(0, 15, 15, Some(3), None, 0), &r), Purpose::Pvp);
     }
 
     #[test]

@@ -155,6 +155,32 @@ fun CaptureScreen(modifier: Modifier) {
                 Text("Copy a nickname OverPoke can read when a Pokémon's IVs are exact", Modifier.weight(1f))
                 Switch(copy, { copy = it; Prefs.setCopyNames(ctx, it) })
             }
+            HorizontalDivider(Modifier.padding(vertical = 6.dp))
+            Text("Automatic purpose", fontWeight = FontWeight.SemiBold)
+            var xx by remember { mutableStateOf(Prefs.xxBelow(ctx).toString()) }
+            var raid by remember { mutableStateOf(Prefs.raidMin(ctx).toString()) }
+            var pvp by remember { mutableStateOf(Prefs.pvpLimit(ctx).toString()) }
+            var keep by remember { mutableStateOf(Prefs.keepSpecial(ctx)) }
+            var applied by remember { mutableStateOf<String?>(null) }
+            fun save() = Prefs.setRules(ctx, xx.toIntOrNull() ?: 90, raid.toIntOrNull() ?: 91, pvp.toIntOrNull() ?: 50, keep)
+            RuleField("XX (trade/transfer away) when IV is below", xx, "%") { xx = it; save() }
+            RuleField("RR (raid) when IV is at least", raid, "%") { raid = it; save() }
+            RuleField("PP (PvP) when Great/Ultra rank is at most", pvp, "") { pvp = it; save() }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Keep shiny / lucky / shadow / event as CC (collection)", Modifier.weight(1f))
+                Switch(keep, { keep = it; save() })
+            }
+            OutlinedButton(onClick = {
+                save()
+                val n = app.overpoke.data.PokemonStore.reapplyRules(ctx)
+                applied = if (n == 0) "No saved names changed." else "$n saved names changed: open those Pokémon to copy their new name."
+            }) { Text("Apply to Pokémon already named") }
+            applied?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            Text(
+                "Order: hundo → PvP rank → raid IV → special (if kept) → below the XX limit → otherwise QQ (undecided).",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            HorizontalDivider(Modifier.padding(vertical = 6.dp))
             Text(
                 "Paste it as the nickname in the game. Example: RRCWQFDET93L = Raid (search \"RR\" in the game finds all raid keepers), ID CWQ, IVs 15/13/14 (hex F=15 … A=10), check letter T, 93%, Lucky. Search PP PvP · RR raid · HH hundo · CC collection · XX transfer · QQ undecided.",
                 style = MaterialTheme.typography.bodySmall,
@@ -203,5 +229,17 @@ private fun Empty(modifier: Modifier, title: String, body: String) {
         Text(title, style = MaterialTheme.typography.titleLarge)
         Spacer(Modifier.padding(4.dp))
         Text(body, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun RuleField(label: String, value: String, suffix: String, on: (String) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        androidx.compose.material3.OutlinedTextField(
+            value, { on(it.filter(Char::isDigit).take(4)) }, Modifier.padding(start = 8.dp).fillMaxWidth(0.3f),
+            singleLine = true, suffix = { Text(suffix) },
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+        )
     }
 }

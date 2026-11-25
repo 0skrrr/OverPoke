@@ -299,7 +299,9 @@ pub fn scan_encounter(ocr: &str, source: &str, boosted_types: &str) -> String {
 
 /// Nickname suggestion. `purpose`: a purpose letter, or "" for automatic.
 #[allow(clippy::too_many_arguments)]
-pub fn suggest_name(atk: u8, def: u8, sta: u8, great: i32, ultra: i32, flags: u32, oid: u16, purpose: &str) -> String {
+pub fn suggest_name(
+    atk: u8, def: u8, sta: u8, great: i32, ultra: i32, flags: u32, oid: u16, purpose: &str, rules: overpoke_core::naming::Rules,
+) -> String {
     use overpoke_core::naming::{self, NameInput, Purpose};
     let input = NameInput {
         iv: Ivs { atk, def, sta },
@@ -308,7 +310,7 @@ pub fn suggest_name(atk: u8, def: u8, sta: u8, great: i32, ultra: i32, flags: u3
         flags,
         oid,
     };
-    let p = purpose.chars().next().and_then(Purpose::from_letter).unwrap_or_else(|| naming::auto_purpose(&input));
+    let p = purpose.chars().next().and_then(Purpose::from_letter).unwrap_or_else(|| naming::auto_purpose_with(&input, &rules));
     json!({ "name": naming::build(p, &input), "purpose": p.letter().to_string(), "purposeName": p.name() }).to_string()
 }
 

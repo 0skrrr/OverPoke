@@ -32,6 +32,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
         if (oldVersion < 3) exec(db, MIGRATION_3)
         if (oldVersion < 4) exec(db, MIGRATION_4)
         if (oldVersion < 5) exec(db, MIGRATION_5)
+        if (oldVersion < 6) exec(db, MIGRATION_6)
     }
 
     private fun exec(db: SQLiteDatabase, sql: String) =
@@ -46,7 +47,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
     }
 
     companion object {
-        private const val VERSION = 5
+        private const val VERSION = 6
 
         /** v2: detail-page scans — fingerprint (weight/height) and IV ambiguity. */
         private val MIGRATION_2 = """
@@ -74,6 +75,13 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
         private val MIGRATION_5 = """
             ALTER TABLE pokemon ADD COLUMN suggested_name TEXT;
             ALTER TABLE pokemon ADD COLUMN purpose_locked INTEGER NOT NULL DEFAULT 0
+        """.trimIndent()
+
+        /** v6: what the suggestion was built from, so it can be rebuilt when thresholds change. */
+        private val MIGRATION_6 = """
+            ALTER TABLE pokemon ADD COLUMN great_rank INTEGER;
+            ALTER TABLE pokemon ADD COLUMN ultra_rank INTEGER;
+            ALTER TABLE pokemon ADD COLUMN flags INTEGER
         """.trimIndent()
 
         @Volatile private var instance: Db? = null

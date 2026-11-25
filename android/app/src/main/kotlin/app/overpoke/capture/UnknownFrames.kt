@@ -16,6 +16,15 @@ object Prefs {
     fun copyNames(ctx: Context) = sp(ctx).getBoolean("copy_names", true)
     fun setCopyNames(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("copy_names", on).apply()
 
+    /** Automatic purpose thresholds (see core naming::Rules). */
+    fun xxBelow(ctx: Context) = sp(ctx).getInt("xx_below", 90)
+    fun raidMin(ctx: Context) = sp(ctx).getInt("raid_min", 91)
+    fun pvpLimit(ctx: Context) = sp(ctx).getInt("pvp_limit", 50)
+    fun keepSpecial(ctx: Context) = sp(ctx).getBoolean("keep_special", true)
+    fun setRules(ctx: Context, xxBelow: Int, raidMin: Int, pvpLimit: Int, keepSpecial: Boolean) = sp(ctx).edit()
+        .putInt("xx_below", xxBelow).putInt("raid_min", raidMin).putInt("pvp_limit", pvpLimit)
+        .putBoolean("keep_special", keepSpecial).apply()
+
     /** Types boosted by the weather, from the last weather screen; forgotten after an hour. */
     fun boostedTypes(ctx: Context): String {
         val at = sp(ctx).getLong("boosted_at", 0)

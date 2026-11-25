@@ -7,7 +7,7 @@ mod query;
 use std::sync::{Mutex, OnceLock};
 
 use jni::objects::{JByteBuffer, JClass, JString};
-use jni::sys::{jint, jlong, jstring};
+use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::JNIEnv;
 use overpoke_core::classify::Classifier;
 use overpoke_core::thumb::{self, Thumb};
@@ -203,10 +203,20 @@ pub extern "system" fn Java_app_overpoke_core_NativeCore_suggestName(
     flags: jint,
     oid: jint,
     purpose: JString,
+    xx_below: jint,
+    raid_min: jint,
+    pvp_limit: jint,
+    keep_special: jboolean,
 ) -> jstring {
     let purpose = arg(&mut env, &purpose);
     let c = |v: jint| v.clamp(0, 15) as u8;
-    ret(&env, query::suggest_name(c(atk), c(def), c(sta), great, ultra, flags.max(0) as u32, oid.clamp(0, 32767) as u16, &purpose))
+    let rules = overpoke_core::naming::Rules {
+        xx_below_pct: xx_below.clamp(0, 100) as u8,
+        raid_min_pct: raid_min.clamp(0, 101) as u8,
+        pvp_rank_limit: pvp_limit.clamp(0, 4096) as u16,
+        keep_special: keep_special != 0,
+    };
+    ret(&env, query::suggest_name(c(atk), c(def), c(sta), great, ultra, flags.max(0) as u32, oid.clamp(0, 32767) as u16, &purpose, rules))
 }
 
 /// Parse an OverPoke nickname: JSON {oid, iv, purpose} or "null" (check character must match).

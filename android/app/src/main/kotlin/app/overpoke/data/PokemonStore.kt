@@ -2,6 +2,7 @@ package app.overpoke.data
 
 import android.content.ContentValues
 import android.content.Context
+import app.overpoke.capture.Prefs
 import app.overpoke.core.NativeCore
 import org.json.JSONObject
 
@@ -29,6 +30,7 @@ object PokemonStore {
     )
 
     fun save(ctx: Context, scan: JSONObject): Saved {
+        appContext = ctx.applicationContext
         val db = Db.get(ctx).writableDatabase
         val now = System.currentTimeMillis()
         val species = scan.getString("speciesId")
@@ -75,6 +77,7 @@ object PokemonStore {
         var suggestion: Pair<String, String>? = null
         var alreadyNamed = false
         var rowId = -1L
+        var kept: Triple<Int, Int, Int>? = null
         db.beginTransaction()
         try {
             // An OverPoke nickname identifies the Pokémon exactly (if the species agrees).
@@ -87,9 +90,9 @@ object PokemonStore {
 
             // Exact IVs (appraisal / OverPoke name) are never replaced by a vaguer reading.
             if (existing != null && !exact) {
-                val wasExact = db.rawQuery("SELECT iv_exact FROM pokemon WHERE id = ?", arrayOf(existing.first.toString()))
-                    .use { c -> c.moveToFirst() && c.getInt(0) == 1 }
-                if (wasExact) listOf("iv_exact", "iv_candidates", "iv_min_pct", "iv_max_pct", "level", "iv_atk", "iv_def", "iv_sta").forEach(cv::remove)
+                kept = db.rawQuery("SELECT iv_atk, iv_def, iv_sta FROM pokemon WHERE id = ? AND iv_exact = 1", arrayOf(existing.first.toString()))
+                    .use { c -> if (c.moveToFirst()) Triple(c.getInt(0), c.getInt(1), c.getInt(2)) else null }
+                if (kept != null) listOf("iv_exact", "iv_candidates", "iv_min_pct", "iv_max_pct", "level", "iv_atk", "iv_def", "iv_sta").forEach(cv::remove)
             }
             val id = if (existing == null) {
                 cv.put("first_seen", now)
@@ -118,7 +121,10 @@ object PokemonStore {
         }
 
         val name = scan.optString("speciesName")
-        val summary = if (best == null) name else {
+        val summary = if (kept != null) {
+            val (a, d, st) = kept!!
+            "$name $a/$d/$st ${(a + d + st) * 100 / 45}% (exact, kept)"
+        } else if (best == null) name else {
             val iv = best.getJSONArray("iv")
             val range = if (exact) "%.0f%%".format(best.getDouble("percent"))
             else "%.0f–%.0f%% (%d options)".format(scan.getDouble("minPercent"), scan.getDouble("maxPercent"), scan.getInt("candidates"))
@@ -165,6 +171,56 @@ object PokemonStore {
         Db.get(ctx).writableDatabase.update("pokemon", ContentValues().apply { put("last_seen", System.currentTimeMillis()) }, "id = ?", arrayOf(rowId.toString()))
     }
 
+    /** Suggested name with the user's current thresholds; stores it and its purpose on the row. */
+    private fun buildName(
+        db: android.database.sqlite.SQLiteDatabase, id: Long, oid: Int, a: Int, d: Int, s: Int, great: Int, ultra: Int, flags: Int,
+    ): JSONObject {
+        val ctx = appContext ?: error("not initialised")
+        // A purpose the user picked in OverPoke wins over the automatic one.
+        val chosen = db.rawQuery("SELECT purpose FROM pokemon WHERE id = ? AND purpose_locked = 1", arrayOf(id.toString()))
+            .use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: ""
+        val r = JSONObject(
+            NativeCore.suggestName(
+                a, d, s, great, ultra, flags, oid, chosen,
+                Prefs.xxBelow(ctx), Prefs.raidMin(ctx), Prefs.pvpLimit(ctx), Prefs.keepSpecial(ctx),
+            ),
+        )
+        db.update("pokemon", ContentValues().apply {
+            put("suggested_name", r.getString("name")); put("purpose", r.getString("purpose"))
+        }, "id = ?", arrayOf(id.toString()))
+        return r
+    }
+
+    /**
+     * Rebuild the suggested names of all Pokémon with exact IVs after the thresholds changed.
+     * Returns how many suggestions changed (those Pokémon need their nickname updated in the game).
+     */
+    fun reapplyRules(ctx: Context): Int {
+        appContext = ctx.applicationContext
+        val db = Db.get(ctx).writableDatabase
+        var changed = 0
+        db.beginTransaction()
+        try {
+            db.rawQuery(
+                """SELECT id, oid, iv_atk, iv_def, iv_sta, COALESCE(great_rank, 0), COALESCE(ultra_rank, 0), COALESCE(flags, 0), suggested_name
+                   FROM pokemon WHERE iv_exact = 1 AND oid IS NOT NULL AND gone_at IS NULL
+                     AND great_rank IS NOT NULL""",  // older rows lack PvP ranks: rebuilt on their next scan
+                null,
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val r = buildName(db, c.getLong(0), c.getInt(1), c.getInt(2), c.getInt(3), c.getInt(4), c.getInt(5), c.getInt(6), c.getInt(7))
+                    if (r.getString("name") != c.getString(8)) changed++
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return changed
+    }
+
+    @Volatile private var appContext: Context? = null
+
     private fun byOid(db: android.database.sqlite.SQLiteDatabase, oid: Int, species: String): Pair<Long, Int>? =
         db.rawQuery("SELECT id, cp FROM pokemon WHERE oid = ? AND (species_id = ? OR species_id = '$UNKNOWN_SPECIES')", arrayOf(oid.toString(), species))
             .use { c -> if (c.moveToFirst()) c.getLong(0) to c.getInt(1) else null }
@@ -193,13 +249,10 @@ object PokemonStore {
         if (scan.optBoolean("purified")) flags = flags or 4
         if (tags.any { "shiny" in it }) flags = flags or 8
         if (tags.any { "event" in it }) flags = flags or 16
-        // A purpose the user picked in OverPoke wins over the automatic one.
-        val chosen = db.rawQuery("SELECT purpose FROM pokemon WHERE id = ? AND purpose_locked = 1", arrayOf(id.toString()))
-            .use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: ""
-        val s = JSONObject(NativeCore.suggestName(iv.getInt(0), iv.getInt(1), iv.getInt(2), rank("great"), rank("ultra"), flags, oid, chosen))
         db.update("pokemon", ContentValues().apply {
-            put("suggested_name", s.getString("name")); put("purpose", s.getString("purpose"))
+            put("great_rank", rank("great")); put("ultra_rank", rank("ultra")); put("flags", flags)
         }, "id = ?", arrayOf(id.toString()))
+        val s = buildName(db, id, oid, iv.getInt(0), iv.getInt(1), iv.getInt(2), rank("great"), rank("ultra"), flags)
         return s.getString("name") to s.getString("purposeName")
     }
 
