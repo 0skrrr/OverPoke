@@ -54,7 +54,7 @@ private data class OwnedRow(
     val pct: Int? get() = if (ivA != null && exact) ((ivA + ivD!! + ivS!!) * 100 + 22) / 45 else maxPct
     val tagList: List<String> get() = tags?.split(" · ").orEmpty()
     val named: Boolean get() = suggested != null && nickname != null &&
-        app.overpoke.data.Fuzzy.norm(nickname) == app.overpoke.data.Fuzzy.norm(suggested)
+        app.overpoke.data.Fuzzy.nameKey(nickname) == app.overpoke.data.Fuzzy.nameKey(suggested)
 }
 
 private enum class SortBy(val label: String) { Recent("Recent"), Iv("IV %"), Cp("CP"), Name("Name"), Dex("Dex #"), Purpose("Purpose") }

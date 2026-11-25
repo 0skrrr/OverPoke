@@ -381,6 +381,14 @@ struct Indexes {
 }
 
 /// "Raichu (Alolan)" → "Raichu": OCR only ever sees the species name.
+/// Weight / height that this species can really have (XXS…XXL included; the same bounds the
+/// species detection uses). A misread ("81" for 0.81 kg, "594.02" for 94.02) falls outside.
+pub fn plausible_size(s: &Species, weight: Option<f32>, height: Option<f32>) -> (bool, bool) {
+    let ok_w = weight.is_none_or(|w| s.avg_weight_kg <= 0.0 || (0.2..=4.0).contains(&(w / s.avg_weight_kg)));
+    let ok_h = height.is_none_or(|h| s.avg_height_m <= 0.0 || (0.4..=2.2).contains(&(h / s.avg_height_m)));
+    (ok_w, ok_h)
+}
+
 /// "Nidoran♀" / "Nidoran♂" on screen; the data says "Nidoran Female" / "Nidoran Male". OCR turns
 /// ♀ into f, P, S, Q, 9… and ♂ into d, o, m…; anything else stays plain "nidoran" (both: the
 /// size then tells them apart, a female is 7 kg / 0.4 m, a male 9 kg / 0.5 m).

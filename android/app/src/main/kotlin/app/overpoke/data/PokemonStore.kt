@@ -113,12 +113,21 @@ object PokemonStore {
                         (ids + listOf(scan.getInt("cp").toString(), iv.getInt(0).toString(), iv.getInt(1).toString(), iv.getInt(2).toString(), species)).toTypedArray(),
                     ).use { c -> if (c.moveToFirst()) c.getLong(0) to c.getInt(1) else null }
                 }
+                // Same CP and the identical weight (to the gram): the same Pokémon, even if this
+                // frame got its species wrong (a frame mixing two Pokémon).
+                ?: weight?.takeIf { !scan.isNull("cp") && scan.getInt("cp") > 0 }?.let { w ->
+                    db.rawQuery(
+                        "SELECT id, cp FROM pokemon WHERE cp = ? AND weight = ? AND (height IS NULL OR ? IS NULL OR height = ?) AND gone_at IS NULL ORDER BY oid IS NULL LIMIT 1",
+                        arrayOf(scan.getInt("cp").toString(), w, height, height),
+                    ).use { c -> if (c.moveToFirst()) c.getLong(0) to c.getInt(1) else null }
+                }
 
-            // A species read with its types hidden never replaces one read with them visible.
+            // A species read with its types hidden never replaces one read with them visible, and
+            // a page that doesn't show all its types never changes a Pokémon into another species.
             if (existing != null && !scan.optBoolean("typesRead")) {
                 val stored = db.rawQuery("SELECT species_id FROM pokemon WHERE id = ?", arrayOf(existing.first.toString()))
                     .use { c -> if (c.moveToFirst()) c.getString(0) else null }
-                if (stored != null && stored != species && stored != UNKNOWN_SPECIES && formBase(stored) == formBase(species)) cv.remove("species_id")
+                if (stored != null && stored != species && stored != UNKNOWN_SPECIES) cv.remove("species_id")
             }
 
             // Exact IVs (appraisal / OverPoke name) are never replaced by a vaguer reading.
@@ -198,7 +207,7 @@ object PokemonStore {
                     if (c.moveToFirst() && !c.isNull(0)) {
                         val want = c.getString(0)
                         val nick = scan.str("nickname")
-                        if (scannedOid != null || (nick != null && Fuzzy.norm(nick) == Fuzzy.norm(want))) alreadyNamed = true
+                        if (scannedOid != null || (nick != null && Fuzzy.nameKey(nick) == Fuzzy.nameKey(want))) alreadyNamed = true
                         else suggestion = want to (PURPOSE_NAMES[c.getString(1)] ?: "")
                     }
                 }
@@ -344,6 +353,61 @@ object PokemonStore {
         return id to (app.overpoke.ui.Dex.all.firstOrNull { it.id == species }?.name ?: species)
     }
 
+    /**
+     * One-time cleanup of Pokémon saved twice because a weight/height was misread ("81" for
+     * 0.81 kg) or a frame mixed two Pokémon: a copy without an OverPoke ID is merged into the
+     * Pokémon it duplicates (same species and CP, and a matching or digit-dropped size, or the
+     * same IVs, or the same size as a form of the same species); a copy whose size this species
+     * can't have is removed. Pokémon with an OverPoke ID are never removed.
+     */
+    fun cleanupDuplicatesOnce(ctx: Context) {
+        val prefs = ctx.getSharedPreferences("overpoke", Context.MODE_PRIVATE)
+        if (prefs.getInt("cleanup_version", 0) >= 2) return
+        val db = Db.get(ctx).writableDatabase
+        data class R(val id: Long, val species: String, val cp: Int, val w: String?, val h: String?, val oid: Int?, val iv: String?)
+        val rows = db.rawQuery(
+            "SELECT id, species_id, cp, weight, height, oid, CASE WHEN iv_atk IS NULL THEN NULL ELSE iv_atk || '/' || iv_def || '/' || iv_sta END FROM pokemon WHERE gone_at IS NULL ORDER BY id",
+            null,
+        ).use { c -> buildList { while (c.moveToNext()) add(R(c.getLong(0), c.getString(1), c.getInt(2), c.getString(3), c.getString(4), if (c.isNull(5)) null else c.getInt(5), c.getString(6))) } }
+        val named = rows.filter { it.oid != null }
+        val similar = { a: String?, b: String? -> a != null && b != null && (a == b || a.endsWith(b) || b.endsWith(a)) }
+        val eq = { a: String?, b: String? -> a != null && a == b }
+        val twinIn = { r: R, pool: List<R> ->
+            pool.firstOrNull { n ->
+                n.id != r.id && (
+                    // Same species and CP, size matching (or a digit dropped) or the same IVs.
+                    (n.cp == r.cp && n.species == r.species && (similar(n.w, r.w) || similar(n.h, r.h) || (n.iv != null && n.iv == r.iv))) ||
+                        // Same CP and the identical weight: the same Pokémon read as another species or form.
+                        (n.cp == r.cp && eq(n.w, r.w) && (eq(n.h, r.h) || n.h == null || r.h == null)) ||
+                        // CP covered (0): same species with a matching weight or height.
+                        (r.cp == 0 && n.species == r.species && (eq(n.w, r.w) || eq(n.h, r.h)))
+                    )
+            }
+        }
+        val gone = HashSet<Long>()
+        var merged = 0
+        var removed = 0
+        db.beginTransaction()
+        try {
+            for (r in rows.filter { it.oid == null }) {
+                val twin = twinIn(r, named) ?: twinIn(r, rows.filter { it.oid == null && it.id < r.id && it.id !in gone })
+                val impossible = !NativeCore.sizePlausible(r.species, r.w ?: "", r.h ?: "")
+                if (twin == null && !impossible) continue
+                if (twin != null) db.execSQL("INSERT OR IGNORE INTO pokemon_tag (pokemon_id, tag) SELECT ?, tag FROM pokemon_tag WHERE pokemon_id = ?", arrayOf(twin.id, r.id))
+                db.delete("pokemon_tag", "pokemon_id = ?", arrayOf(r.id.toString()))
+                db.delete("pokemon_event", "pokemon_id = ?", arrayOf(r.id.toString()))
+                db.delete("pokemon", "id = ?", arrayOf(r.id.toString()))
+                gone += r.id
+                if (twin != null) merged++ else removed++
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        prefs.edit().putInt("cleanup_version", 2).apply()
+        if (merged + removed > 0) app.overpoke.capture.ActivityLog.add("Cleanup: $merged duplicate(s) merged, $removed misread copies removed")
+    }
+
     /** Regional-form suffixes in species ids (not "_" in general: mr_mime ≠ mr_rime). */
     private val REGIONAL = listOf("_alolan", "_galarian", "_hisuian", "_paldean", "_aqua", "_blaze", "_combat")
 
@@ -421,6 +485,13 @@ object PokemonStore {
         if (weight != null && height != null) {
             one("SELECT id, cp FROM pokemon WHERE species_id = ? AND weight = ? AND height = ?", arrayOf(species, weight, height))
                 ?.let { return it }
+        }
+        // One of the two misread or unreadable: same species and CP plus the other one matching.
+        if (cp > 0 && (weight != null || height != null)) {
+            one(
+                "SELECT id, cp FROM pokemon WHERE species_id = ? AND cp = ? AND gone_at IS NULL AND (weight = ? OR height = ?) ORDER BY oid IS NULL LIMIT 1",
+                arrayOf(species, cp.toString(), weight ?: "\u0000", height ?: "\u0000"),
+            )?.let { return it }
         }
         // A card first seen in the storage grid (species + CP, no fingerprint yet): upgrade it.
         one("SELECT id, cp FROM pokemon WHERE species_id = ? AND cp = ? AND weight IS NULL AND gone_at IS NULL LIMIT 1", arrayOf(species, cp.toString()))

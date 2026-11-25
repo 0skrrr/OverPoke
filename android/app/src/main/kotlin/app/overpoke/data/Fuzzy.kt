@@ -6,6 +6,10 @@ import android.database.sqlite.SQLiteDatabase
 object Fuzzy {
     fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
 
+    /** An OverPoke name as read on screen vs as built: O/0 and I/L/1 count as the same. */
+    fun nameKey(s: String) = s.uppercase().filter { it.isLetterOrDigit() }
+        .map { when (it) { 'O' -> '0'; 'I', 'L' -> '1'; else -> it } }.joinToString("")
+
     /** Levenshtein distance, giving up early once it exceeds `limit`. */
     fun distance(a: String, b: String, limit: Int): Int {
         if (kotlin.math.abs(a.length - b.length) > limit) return limit + 1

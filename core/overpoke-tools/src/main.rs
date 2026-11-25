@@ -165,6 +165,15 @@ fn main() -> ExitCode {
             }
             println!("{:?}", r.map(|s| (s.species.id.clone(), s.candidates.len())));
         }),
+        Some("size") if args.len() == 5 => {
+            let g = overpoke_core::gamedata::embedded().unwrap();
+            let ok = g.species(&args[2]).map(|s| {
+                let (w, h) = overpoke_core::gamedata::plausible_size(s, args[3].parse().ok(), args[4].parse().ok());
+                w && h
+            });
+            println!("{}", ok.unwrap_or(true));
+            Ok(())
+        }
         Some("content") if args.len() == 3 => std::fs::read_to_string(&args[2]).map_err(|e| e.to_string()).map(|t| {
             println!("{}", overpoke_core::screens::content_label(&overpoke_core::detail::parse_lines(&t)).unwrap_or("-"));
         }),

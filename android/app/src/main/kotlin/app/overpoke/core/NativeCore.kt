@@ -49,6 +49,9 @@ object NativeCore {
     /** Multi-select storage: `[[cp, selected], …]` per card from the card tint. */
     @JvmStatic external fun gridSelection(ocr: String, buffer: ByteBuffer, width: Int, height: Int, rowStride: Int, pixelStride: Int): String
 
+    /** Whether a stored weight/height is possible for the species ("" = unknown). */
+    @JvmStatic external fun sizePlausible(speciesId: String, weight: String, height: String): Boolean
+
     /** The screen a page really is, judged by its text; "" = trust the classifier. */
     @JvmStatic external fun contentLabel(ocr: String): String
 

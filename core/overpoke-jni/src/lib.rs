@@ -231,6 +231,12 @@ pub extern "system" fn Java_app_overpoke_core_NativeCore_gridSelection(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_sizePlausible(mut env: JNIEnv, _c: JClass, species: JString, weight: JString, height: JString) -> jni::sys::jboolean {
+    let (s, w, h) = (arg(&mut env, &species), arg(&mut env, &weight), arg(&mut env, &height));
+    query::size_plausible(&s, &w, &h) as jni::sys::jboolean
+}
+
+#[no_mangle]
 pub extern "system" fn Java_app_overpoke_core_NativeCore_contentLabel(mut env: JNIEnv, _c: JClass, ocr: JString) -> jstring {
     let ocr = arg(&mut env, &ocr);
     ret(&env, query::content_label(&ocr))

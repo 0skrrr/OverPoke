@@ -193,6 +193,15 @@ pub fn scan_screen(ocr: &str, px: Option<Pixels>, prefer: &str) -> String {
         Value::Object(m)
     });
     let pct: Vec<f32> = c.iter().map(|x| x.iv.percent()).collect();
+    // A weight/height this species can't have is a misread: report it as unreadable, so it never
+    // becomes a fingerprint that makes the same Pokémon look new.
+    let (w_ok, h_ok) = overpoke_core::gamedata::plausible_size(
+        s.species,
+        p.weight.as_deref().and_then(|v| v.parse().ok()),
+        p.height.as_deref().and_then(|v| v.parse().ok()),
+    );
+    let weight_ok = p.weight.clone().filter(|_| w_ok);
+    let height_ok = p.height.clone().filter(|_| h_ok);
     // All of the species' types visible (not "ELECTRIC / PSY…" half hidden by the professor).
     let types_read = {
         let mut seen = p.types.clone();
@@ -204,7 +213,7 @@ pub fn scan_screen(ocr: &str, px: Option<Pixels>, prefer: &str) -> String {
     json!({
         "speciesId": s.species.id, "speciesName": s.species.name, "dex": s.species.dex,
         "nickname": nickname, "cp": p.cp, "hp": p.hp, "hpMax": p.hp_max,
-        "weight": p.weight, "height": p.height, "lucky": p.lucky, "shadow": s.shadow, "purified": s.purified,
+        "weight": weight_ok, "height": height_ok, "lucky": p.lucky, "shadow": s.shadow, "purified": s.purified,
         "typesRead": types_read,
         // Legendary / mythical species (Pokédex data): kept as collection when nothing else applies.
         "legendary": s.species.has(overpoke_core::gamedata::tag::LEGENDARY) || s.species.has(overpoke_core::gamedata::tag::MYTHICAL),
@@ -505,4 +514,12 @@ pub fn content_label(ocr: &str) -> String {
 pub fn grid_selection(ocr: &str, px: Pixels) -> String {
     let lines = overpoke_core::detail::parse_lines(ocr);
     json!(overpoke_core::badges::grid_selection(px.buf, px.width, px.height, px.stride, px.pixel_stride, &lines)).to_string()
+}
+
+/// Whether a stored weight/height is possible for a species (for cleaning up old misreads).
+pub fn size_plausible(species_id: &str, weight: &str, height: &str) -> bool {
+    let Some(g) = gd() else { return true };
+    let Some(s) = g.species(species_id) else { return true };
+    let (w, h) = overpoke_core::gamedata::plausible_size(s, weight.parse().ok(), height.parse().ok());
+    w && h
 }
