@@ -2,6 +2,7 @@ package app.overpoke.data
 
 import android.content.ContentValues
 import android.content.Context
+import app.overpoke.core.NativeCore
 import org.json.JSONObject
 
 /**
@@ -12,8 +13,13 @@ import org.json.JSONObject
  */
 object PokemonStore {
 
-    /** Returns a short human summary for the overlay bubble. */
-    fun save(ctx: Context, scan: JSONObject): String {
+    /**
+     * Result of saving a scan: a summary for the bubble, plus the suggested nickname when the IVs
+     * are exact. `alreadyNamed` = the Pokémon already carries its OverPoke name.
+     */
+    data class Saved(val summary: String, val suggestion: String? = null, val purposeName: String? = null, val alreadyNamed: Boolean = false)
+
+    fun save(ctx: Context, scan: JSONObject): Saved {
         val db = Db.get(ctx).writableDatabase
         val now = System.currentTimeMillis()
         val species = scan.getString("speciesId")
@@ -56,9 +62,14 @@ object PokemonStore {
             putNull("gone_at")
         }
 
+        val scannedOid = if (scan.isNull("oid")) null else scan.getInt("oid")
+        var suggestion: Pair<String, String>? = null
+        var alreadyNamed = false
         db.beginTransaction()
         try {
-            val existing = findExisting(db, species, weight, height, scan.optInt("cp"), scan.optInt("hpMax"))
+            // An OverPoke nickname identifies the Pokémon exactly (if the species agrees).
+            val existing = scannedOid?.let { byOid(db, it, species) }
+                ?: findExisting(db, species, weight, height, scan.optInt("cp"), scan.optInt("hpMax"))
                 ?: scan.str("nickname")?.let { nick ->
                     // A nicknamed card seen in the storage grid (species unknown until now).
                     Fuzzy.findByNickname(db, nick, scan.optInt("cp"), unknownSpeciesOnly = true)?.let { it to scan.optInt("cp") }
@@ -79,19 +90,63 @@ object PokemonStore {
                     put("pokemon_id", id); put("tag", tags.getString(i))
                 }, android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE)
             }
+            if (exact && best != null) {
+                val oid = ensureOid(db, id, scannedOid)
+                alreadyNamed = scannedOid == oid
+                suggestion = suggest(db, id, oid, best, scan)
+            }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
 
         val name = scan.optString("speciesName")
-        return if (best == null) name else {
+        val summary = if (best == null) name else {
             val iv = best.getJSONArray("iv")
             val range = if (exact) "%.0f%%".format(best.getDouble("percent"))
             else "%.0f–%.0f%% (%d options)".format(scan.getDouble("minPercent"), scan.getDouble("maxPercent"), scan.getInt("candidates"))
             val appraised = if (!scan.isNull("appraisal")) " (appraised)" else ""
             if (exact) "$name ${iv.getInt(0)}/${iv.getInt(1)}/${iv.getInt(2)} $range$appraised" else "$name $range"
         }
+        return Saved(summary, suggestion?.first, suggestion?.second, alreadyNamed)
+    }
+
+    private fun byOid(db: android.database.sqlite.SQLiteDatabase, oid: Int, species: String): Pair<Long, Int>? =
+        db.rawQuery("SELECT id, cp FROM pokemon WHERE oid = ? AND (species_id = ? OR species_id = '$UNKNOWN_SPECIES')", arrayOf(oid.toString(), species))
+            .use { c -> if (c.moveToFirst()) c.getLong(0) to c.getInt(1) else null }
+
+    /** The Pokémon's OverPoke ID: keep it, adopt the one read from its nickname, or assign the next free one. */
+    private fun ensureOid(db: android.database.sqlite.SQLiteDatabase, id: Long, scanned: Int?): Int {
+        db.rawQuery("SELECT oid FROM pokemon WHERE id = ?", arrayOf(id.toString())).use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) return c.getInt(0)
+        }
+        val free = { oid: Int -> db.rawQuery("SELECT 1 FROM pokemon WHERE oid = ?", arrayOf(oid.toString())).use { !it.moveToFirst() } }
+        val oid = scanned?.takeIf(free)
+            ?: db.rawQuery("SELECT COALESCE(MAX(oid), -1) + 1 FROM pokemon", null).use { c -> c.moveToFirst(); c.getInt(0) }
+        db.update("pokemon", ContentValues().apply { put("oid", oid) }, "id = ?", arrayOf(id.toString()))
+        return oid
+    }
+
+    /** Build the suggested nickname and remember it (and its purpose) on the row. */
+    private fun suggest(db: android.database.sqlite.SQLiteDatabase, id: Long, oid: Int, best: JSONObject, scan: JSONObject): Pair<String, String> {
+        val iv = best.getJSONArray("iv")
+        val pvp = scan.optJSONObject("pvp")
+        val rank = { league: String -> pvp?.optJSONObject(league)?.optInt("rank", 0) ?: 0 }
+        val tags = scan.getJSONArray("tags").let { t -> List(t.length()) { t.getString(it).lowercase() } }
+        var flags = 0
+        if (scan.optBoolean("lucky")) flags = flags or 1
+        if (scan.optBoolean("shadow")) flags = flags or 2
+        if (scan.optBoolean("purified")) flags = flags or 4
+        if (tags.any { "shiny" in it }) flags = flags or 8
+        if (tags.any { "event" in it }) flags = flags or 16
+        // A purpose the user picked in OverPoke wins over the automatic one.
+        val chosen = db.rawQuery("SELECT purpose FROM pokemon WHERE id = ? AND purpose_locked = 1", arrayOf(id.toString()))
+            .use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: ""
+        val s = JSONObject(NativeCore.suggestName(iv.getInt(0), iv.getInt(1), iv.getInt(2), rank("great"), rank("ultra"), flags, oid, chosen))
+        db.update("pokemon", ContentValues().apply {
+            put("suggested_name", s.getString("name")); put("purpose", s.getString("purpose"))
+        }, "id = ?", arrayOf(id.toString()))
+        return s.getString("name") to s.getString("purposeName")
     }
 
     private fun org.json.JSONObject.str(key: String): String? = if (isNull(key)) null else optString(key)

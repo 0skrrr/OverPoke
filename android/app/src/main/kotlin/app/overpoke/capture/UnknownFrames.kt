@@ -12,6 +12,10 @@ object Prefs {
     fun audit(ctx: Context) = sp(ctx).getBoolean("audit", false)
     fun setAudit(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("audit", on).apply()
 
+    /** Copy suggested OverPoke nicknames to the clipboard when a Pokémon's IVs are exact. */
+    fun copyNames(ctx: Context) = sp(ctx).getBoolean("copy_names", true)
+    fun setCopyNames(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("copy_names", on).apply()
+
     /** Types boosted by the weather, from the last weather screen; forgotten after an hour. */
     fun boostedTypes(ctx: Context): String {
         val at = sp(ctx).getLong("boosted_at", 0)

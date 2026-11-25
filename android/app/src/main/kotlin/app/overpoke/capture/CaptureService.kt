@@ -70,6 +70,7 @@ class CaptureService : Service() {
     private val ocr = Ocr()
     private var scanPendingSince = 0L
     private var lastScan = 0L
+    private var lastCopied: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -195,7 +196,21 @@ class CaptureService : Service() {
             val plane = image.planes[0]
             val json = NativeCore.scanScreen(ocr.read(bmp), plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride)
             if (json == "null") "● couldn't read this Pokémon"
-            else "● " + PokemonStore.save(this, org.json.JSONObject(json)) + "  ✓ saved"
+            else {
+                val saved = PokemonStore.save(this, org.json.JSONObject(json))
+                val name = saved.suggestion
+                when {
+                    name == null -> "● ${saved.summary}  ✓ saved"
+                    saved.alreadyNamed -> "● ${saved.summary}  ✓ named"
+                    Prefs.copyNames(this) -> {
+                        // Only the clipboard: the user pastes the name themselves (rules: no input).
+                        if (name != lastCopied) copyToClipboard(name)
+                        lastCopied = name
+                        "● ${saved.summary}\n✂ $name copied (${saved.purposeName}): paste as nickname"
+                    }
+                    else -> "● ${saved.summary}  ✓ saved · name $name"
+                }
+            }
         } catch (e: Exception) {
             android.util.Log.w("OverPoke", "detail scan failed", e)
             "● scan failed"
@@ -203,6 +218,11 @@ class CaptureService : Service() {
             bmp.recycle()
         }
         main.post { bubble?.text = summary }
+    }
+
+    private fun copyToClipboard(text: String) {
+        val cm = getSystemService(android.content.ClipboardManager::class.java)
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("OverPoke nickname", text))
     }
 
     private fun scanEncounter(image: android.media.Image, now: Long) {

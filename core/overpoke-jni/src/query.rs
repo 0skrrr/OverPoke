@@ -163,8 +163,11 @@ pub fn scan_screen(ocr: &str, px: Option<Pixels>) -> String {
     let caught = appraisal::read_caught(&lines);
     let bars = px.and_then(|p| appraisal::read_bars(p.buf, p.width, p.height, p.stride, p.pixel_stride, &lines));
     let hint = caught.as_ref().map(|c| c.species.as_str());
-    // Bars are exact by design; if OCR/pixels disagree with CP/HP, fall back to no bars.
-    let s = detail::resolve_with(g, &lines, bars, hint).or_else(|| detail::resolve_with(g, &lines, None, hint));
+    // An OverPoke nickname carries the ID and exact IVs (verified by its check character).
+    let named = detail::read_page(&lines).name.as_deref().and_then(overpoke_core::naming::parse);
+    let ivs = bars.or(named.map(|n| [n.iv.atk, n.iv.def, n.iv.sta]));
+    // Exact IVs should always fit CP/HP; if OCR/pixels disagree, fall back to none.
+    let s = detail::resolve_with(g, &lines, ivs, hint).or_else(|| detail::resolve_with(g, &lines, None, hint));
     let Some(s) = s else { return "null".into() };
     let p = &s.page;
     let nickname = p.name.clone().filter(|n| is_real_nickname(n, &s.species.name));
@@ -196,6 +199,8 @@ pub fn scan_screen(ocr: &str, px: Option<Pixels>) -> String {
         "caughtDate": caught.as_ref().map(|c| c.date.clone()).or_else(|| p.caught_date.clone()),
         "caughtPlace": caught.as_ref().and_then(|c| c.place.clone()).or_else(|| p.caught_place.clone()),
         "caughtHow": p.caught_how,
+        "oid": named.map(|n| n.oid),
+        "namedPurpose": named.map(|n| n.purpose.letter().to_string()),
     })
     .to_string()
 }
@@ -249,7 +254,11 @@ pub fn scan_facts(label: &str, ocr: &str) -> String {
                         !s.has(overpoke_core::gamedata::tag::SHADOW) && !s.has(overpoke_core::gamedata::tag::MEGA)
                     })
                 });
-                json!({ "kind": "gridCard", "cp": cp, "name": name, "speciesId": sp.map(|s| s.id.clone()) })
+                let named = overpoke_core::naming::parse(&name);
+                json!({
+                    "kind": "gridCard", "cp": cp, "name": name, "speciesId": sp.map(|s| s.id.clone()),
+                    "oid": named.map(|n| n.oid), "iv": named.map(|n| [n.iv.atk, n.iv.def, n.iv.sta]),
+                })
             }
             Fact::Weather { condition, boosted } => json!({ "kind": "weather", "condition": condition, "boosted": boosted }),
         })
@@ -286,4 +295,19 @@ pub fn scan_encounter(ocr: &str, source: &str, boosted_types: &str) -> String {
         "hundoPossible": e.candidates.iter().any(|c| c.iv.atk == 15 && c.iv.def == 15 && c.iv.sta == 15),
     })
     .to_string()
+}
+
+/// Nickname suggestion. `purpose`: a purpose letter, or "" for automatic.
+#[allow(clippy::too_many_arguments)]
+pub fn suggest_name(atk: u8, def: u8, sta: u8, great: i32, ultra: i32, flags: u32, oid: u16, purpose: &str) -> String {
+    use overpoke_core::naming::{self, NameInput, Purpose};
+    let input = NameInput {
+        iv: Ivs { atk, def, sta },
+        great_rank: (great > 0).then_some(great as u16),
+        ultra_rank: (ultra > 0).then_some(ultra as u16),
+        flags,
+        oid,
+    };
+    let p = purpose.chars().next().and_then(Purpose::from_letter).unwrap_or_else(|| naming::auto_purpose(&input));
+    json!({ "name": naming::build(p, &input), "purpose": p.letter().to_string(), "purposeName": p.name() }).to_string()
 }

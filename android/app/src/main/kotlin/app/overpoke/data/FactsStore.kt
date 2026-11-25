@@ -140,6 +140,7 @@ object FactsStore {
      * unknown, because a nickname doesn't say the species; opening the detail page fills it in.
      */
     private fun gridCard(db: SQLiteDatabase, f: JSONObject, now: Long) {
+        if (!f.isNull("oid")) { namedGridCard(db, f, now); return }
         val cp = f.getInt("cp").toString()
         val species = f.optStringOrNull("speciesId")
         val id = if (species != null) {
@@ -158,6 +159,20 @@ object FactsStore {
                 put("cp", f.getInt("cp")); put("first_seen", now); put("last_seen", now)
             })
         }
+    }
+
+    /** A card whose nickname is an OverPoke name: exact identity and IVs straight from the grid. */
+    private fun namedGridCard(db: SQLiteDatabase, f: JSONObject, now: Long) {
+        val oid = f.getInt("oid")
+        val iv = f.getJSONArray("iv")
+        val cv = ContentValues().apply {
+            put("cp", f.getInt("cp")); put("last_seen", now); putNull("gone_at")
+            put("iv_atk", iv.getInt(0)); put("iv_def", iv.getInt(1)); put("iv_sta", iv.getInt(2)); put("iv_exact", 1)
+        }
+        val n = db.update("pokemon", cv, "oid = ?", arrayOf(oid.toString()))
+        if (n == 0) db.insert("pokemon", null, cv.apply {
+            put("oid", oid); put("species_id", UNKNOWN_SPECIES); put("nickname", f.getString("name")); put("first_seen", now)
+        })
     }
 
     /** The egg grid is a complete list: replace the current set. */

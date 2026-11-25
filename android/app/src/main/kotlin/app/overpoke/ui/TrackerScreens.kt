@@ -45,7 +45,7 @@ import app.overpoke.data.Db
 private data class OwnedRow(
     val species: String, val nickname: String?, val cp: Int, val iv: String?, val percent: Int?,
     val exact: Boolean, val level: Double?, val lucky: Boolean, val tags: String?,
-    val options: Int, val minPct: Int?, val maxPct: Int?,
+    val options: Int, val minPct: Int?, val maxPct: Int?, val suggested: String?,
 )
 
 @Composable
@@ -56,7 +56,7 @@ fun CollectionScreen(modifier: Modifier) {
         Db.get(ctx).readableDatabase.rawQuery(
             """SELECT p.species_id, p.nickname, p.cp, p.iv_atk, p.iv_def, p.iv_sta, p.iv_exact, p.level, p.lucky,
                       (SELECT group_concat(tag, ' · ') FROM pokemon_tag t WHERE t.pokemon_id = p.id),
-                      p.iv_candidates, p.iv_min_pct, p.iv_max_pct
+                      p.iv_candidates, p.iv_min_pct, p.iv_max_pct, p.suggested_name
                FROM pokemon p WHERE p.gone_at IS NULL ORDER BY p.last_seen DESC""",
             null,
         ).use { c ->
@@ -72,6 +72,7 @@ fun CollectionScreen(modifier: Modifier) {
                             c.getInt(6) == 1, if (c.isNull(7)) null else c.getDouble(7), c.getInt(8) == 1, c.getString(9),
                             c.getInt(10), if (c.isNull(11)) null else Math.round(c.getDouble(11)).toInt(),
                             if (c.isNull(12)) null else Math.round(c.getDouble(12)).toInt(),
+                            c.getString(13),
                         ),
                     )
                 }
@@ -92,6 +93,9 @@ fun CollectionScreen(modifier: Modifier) {
                         r.species + (r.level?.takeIf { r.exact }?.let { " · L$it" } ?: "") + (r.tags?.let { " · $it" } ?: ""),
                         style = MaterialTheme.typography.bodySmall,
                     )
+                    r.suggested?.takeIf { it != r.nickname }?.let {
+                        Text("Name: $it", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    }
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text("CP ${r.cp}", fontWeight = FontWeight.SemiBold)
@@ -128,6 +132,18 @@ fun CaptureScreen(modifier: Modifier) {
             } else launcher.launch(MainActivity.captureIntent(activity))
         }, Modifier.fillMaxWidth()) { Text(if (Settings.canDrawOverlays(ctx)) "Start OverPoke" else "Allow overlay first") }
         OutlinedButton(onClick = { MainActivity.stopCapture(activity) }, Modifier.fillMaxWidth()) { Text("Stop") }
+
+        Section("Nicknames") {
+            var copy by remember { mutableStateOf(Prefs.copyNames(ctx)) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Copy a nickname OverPoke can read when a Pokémon's IVs are exact", Modifier.weight(1f))
+                Switch(copy, { copy = it; Prefs.setCopyNames(ctx, it) })
+            }
+            Text(
+                "Long-press the name in the game and paste. Example: CWQFDERC93L = ID CWQ, IVs 15/13/14 (hex F=15 … A=10), Raid, check letter C, 93%, Lucky.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
 
         Section("Learning mode") {
             var on by remember { mutableStateOf(Prefs.saveUnknown(ctx)) }

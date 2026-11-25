@@ -189,3 +189,32 @@ pub extern "system" fn Java_app_overpoke_core_NativeCore_scanEncounter(
     let (ocr, source, boosted) = (arg(&mut env, &ocr), arg(&mut env, &source), arg(&mut env, &boosted));
     ret(&env, query::scan_encounter(&ocr, &source, &boosted))
 }
+
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_suggestName(
+    mut env: JNIEnv,
+    _c: JClass,
+    atk: jint,
+    def: jint,
+    sta: jint,
+    great: jint,
+    ultra: jint,
+    flags: jint,
+    oid: jint,
+    purpose: JString,
+) -> jstring {
+    let purpose = arg(&mut env, &purpose);
+    let c = |v: jint| v.clamp(0, 15) as u8;
+    ret(&env, query::suggest_name(c(atk), c(def), c(sta), great, ultra, flags.max(0) as u32, oid.clamp(0, 32767) as u16, &purpose))
+}
+
+/// Parse an OverPoke nickname: JSON {oid, iv, purpose} or "null" (check character must match).
+#[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_parseName(mut env: JNIEnv, _c: JClass, name: JString) -> jstring {
+    let name = arg(&mut env, &name);
+    let out = overpoke_core::naming::parse(&name)
+        .map(|p| serde_json::json!({ "oid": p.oid, "iv": [p.iv.atk, p.iv.def, p.iv.sta], "purpose": p.purpose.letter().to_string() }).to_string())
+        .unwrap_or_else(|| "null".into());
+    ret(&env, out)
+}

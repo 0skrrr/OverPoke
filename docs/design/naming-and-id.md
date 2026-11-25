@@ -1,107 +1,41 @@
 # OverPoke: Nickname Scheme & Pokémon ID
 
-Status: draft v2 (2026-11-23). Items marked **VERIFY** must be tested in-game.
+Status: v3, implemented (2026-11-25). Goal set by the user: **OverPoke must be able to read it**.
+Human readability comes second, and circled characters are out (OCR reads them as noise).
 
-## 1. Constraints
-
-| Constraint | Value | Source |
-|---|---|---|
-| Nickname length | 12 characters; circled digits count as 1 | ✅ tested by user |
-| Rename frequency | Unlimited for Pokémon | Research |
-| Sorting | Name sort uses the nickname; `?` and digits sort before letters | ✅ tested by user |
-| Search | Matches from the **start** of a name or nickname | ✅ tested by user (some guides claim substring matching, but the user's test wins) |
-| Search: reserved terms | Keywords and numbers take priority over names (e.g. a nickname "100iv" isn't found by "100") | Research |
-| Search: operators | `,` = OR, `&` = AND, `!` = NOT, `+` = family. Case-insensitive, no parentheses | Research |
-| Trades | Received Pokémon **keep** the sender's nickname. IVs re-roll | ✅ tested by user |
-| Storage max | 13,150 / 13,500 | Research |
-| Applying the name | User pastes it manually. Never auto-typed (ToS) | Hard rule |
-
-## 2. Design principles
-
-1. **The nickname answers "why do I keep this?"** Shiny, shadow, lucky, costume, background and legendary are already **native search terms** (`shiny`, `shadow`, `lucky`, `costume`, `background`…), so the nickname doesn't need to make them searchable. It covers what the game *can't* show: purpose, IVs, PvP rank, who a trade is for.
-2. **Prefix-only search means the first characters are the searchable key.** So: purpose glyph, then ID.
-3. **The ID comes early.** It survives truncated names in the grid (**VERIFY** truncation) and makes every Pokémon findable by search.
-4. **Only the ID must be machine-readable.** Everything else is for the human; the DB holds the real data.
-
-## 3. Layout (12 chars)
+## Layout (≤ 12 characters, plain ASCII letters/digits)
 
 ```
- Ⓟ K7Q ⓪⑮⑮ G3U4
- │  │   │    └── Payload: purpose-specific, ≤5 chars (flags / rank / note)
- │  │   └─────── IVs as circled digits ⓪–⑮ (Atk/Def/HP)
- │  └─────────── ID: 3 chars, Crockford base32
- └────────────── Purpose glyph (circled letter): unique search key
+C W Q  F D E  R  C  9 3 L
+└─┬─┘  └─┬─┘  │  │  └─┬─┘
+  ID    IVs   │  │   info (≤4): PvP ranks · IV % · hundo · flags
+ (3)   (hex)  │  └── check character over the first 7 chars
+              └───── purpose letter
 ```
 
-### Why a circled-letter glyph instead of a plain letter
-
-Search is prefix-based, so a plain `P` would also match Pikachu, Pidgey, Psyduck… No species name starts with `Ⓟ`, and it isn't a search operator. So:
-
-- Search `Ⓟ` → **all PvP keepers**, nothing else
-- Search `ⓅK7Q` → **exactly one Pokémon**
-- Search `ⓅK7Q,ⓉA3B,Ⓒ9XZ` → **any set OverPoke chooses** (OR operator)
-
-Nobody wants to type `Ⓟ` on a keyboard, so OverPoke copies search strings to the clipboard and you paste them into the search bar. (**VERIFY** circled letters work in search. If not, fall back to an ASCII prefix that no species starts with, e.g. `_P`.)
-
-### Purpose glyphs
-
-| Glyph | Purpose | Payload |
+| Part | Chars | Meaning |
 |---|---|---|
-| Ⓟ | PvP keeper | League + rank, e.g. `G3U4` (best two) |
-| Ⓡ | Raid / PvE attacker | IV% or short moveset tag |
-| Ⓗ | Hundo / nundo | `100` / `000` |
-| Ⓒ | **Collection**: kept for being special | Flag glyphs (see below) |
-| Ⓣ | Trade: reserved or bait | Friend initials / note |
-| Ⓑ | Buddy / sentimental | free |
-| Ⓧ | Transfer candidate (kept until dust/candy event, etc.) | reason |
-| Ⓠ | Undecided: review later | none |
+| ID | 1–3 | OverPoke ID, Crockford base32 (no I L O U), 32,768 IDs |
+| IVs | 4–6 | Attack / Defense / HP in hex: 0–9, A=10, B=11, C=12, D=13, E=14, F=15 |
+| Purpose | 7 | P PvP · R raid · H hundo/nundo · C collection · T trade · B buddy · X transfer · Q undecided |
+| Check | 8 | Position-weighted checksum of chars 1–7 (Crockford). A misread name is rejected, never matched to the wrong Pokémon |
+| Info | 9–12 | PvP: best ranks `G3`, `U41`, `G3U4`… · Raid/other: IV % · Hundo: `100`/`000` · flags S shiny, L lucky, D shadow, U purified, E event |
 
-### Multiple reasons (e.g. event *and* shiny)
+Examples (from the tests): `CWQFDERC93L` (15/13/14 raid, 93%, lucky) · `0010FFPNG3` (0/15/15, Great League #3) · `01AFFFH7100S` (shiny hundo).
 
-There is **one purpose per Pokémon**, the *main* reason it's kept. Other qualities go in the payload as flags:
+## Automatic purpose
+Hundo/nundo → H; Great or Ultra League rank ≤ 50 → P; IV ≥ 41/45 → R; shiny/lucky/shadow/purified/event → C; IV ≤ 27/45 → X; otherwise Q. Trade and Buddy are only set by the user (`purpose_locked`).
 
-| Flag | Meaning |
-|---|---|
-| ✦ | shiny |
-| ♛ | event / costume |
-| ▣ | special or location background |
-| ◆ | shadow |
-| ◇ | purified |
-| ★ | lucky |
-| ⬡ | Dynamax / Gigantamax |
+## Flow
+1. A detail page is scanned and the IVs are exact (one candidate, usually after appraising).
+2. OverPoke keeps the Pokémon's ID (or adopts one read from its nickname, or assigns the next free one), builds the name and **copies it to the clipboard**. The bubble says what was copied. The user pastes it; OverPoke never types (rules).
+3. Next time the name is on screen, OverPoke reads the ID + IVs back (check character verified) and recognises the Pokémon ("✓ named"), on the detail page **and in the storage grid**, so a storage scroll identifies every renamed Pokémon exactly, with IVs.
 
-Examples:
-- Event costume shiny Pikachu kept for the collection → `ⒸK7Q⑤③⑫✦♛`
-- Same, but also a strong PvP pick → `ⓅK7Q⑮⑮⑭G3✦` (PvP is the main reason, shiny shown as a flag)
-- Shiny lucky trade bait for Anna → `ⓉA3B⑦⑦⑨AN✦★`
+## Verified
+- Rust tests: every purpose × ID × IV combination round-trips; OCR noise (spaces, O↔0, lowercase) is repaired; a single wrong IV character is rejected.
+- ML Kit on the emulator (release-identical build): 10/10 rendered names read and parsed at grid and detail-page sizes.
+- Full loop: scan → ID 000 → `000FDEPTG40` → scanned with that nickname → same Pokémon, "named".
 
-**Default priority** when OverPoke auto-suggests: Ⓣ > Ⓟ > Ⓡ > Ⓗ > Ⓒ > Ⓑ > Ⓠ > Ⓧ (user-configurable). A Pokémon reserved for a trade is a trade *first*, whatever else it is.
-
-For pure attribute searches, use the game: `shiny&costume`, `shiny&background`, `shadow&4*`. OverPoke can generate these as well.
-
-## 4. The Pokémon ID
-
-- **Alphabet:** Crockford base32 `0-9 A-H J K M N P-T V-Z` (no I L O U). OCR maps lookalikes back (O→0, I/L→1).
-- **Length:** 3 chars = 32,768 IDs, more than the 13,500 storage max. Retired IDs are reused oldest-first only when the space is exhausted.
-- **Validation:** the ID is always checked together with the species, form and CP read from the same screen. That acts as the checksum.
-- **Lifecycle:**
-  1. Scanned → DB row with a provisional ID → nickname copied to the clipboard.
-  2. Seen again with that ID in its nickname → **confirmed**.
-  3. Same ID with a new species/form → **evolved** (history kept).
-  4. Absent from a complete sweep → **missing** → absent again on the next sweep → **archived** (undo available).
-
-### Trades keep nicknames: handling foreign or stale IDs
-
-Because received Pokémon **keep** their nickname, OverPoke may see:
-
-- **Your own Pokémon traded back to you:** its old ID is archived, and the IVs have re-rolled.
-- **A friend's OverPoke-style nickname:** an ID that collides with one of yours.
-
-Rule: **an ID is trusted only if the fingerprint matches the DB record.** If the Pokémon carries the `traded` marker (native search term `traded`; **VERIFY** whether it's also visible on the detail page) and its ID points to a different, archived or active record → treat it as **new**, assign a fresh ID, and ask for a re-paste. It is also worth adding `!traded` sanity checks during sweeps.
-
-## 5. Open questions
-
-- [ ] Do circled letters (Ⓟ) work in the search bar and match by prefix?
-- [ ] Does the grid truncate long nicknames? If so, how many chars are shown?
-- [ ] Is the `traded` status visible on the detail screen?
-- [ ] Does the profanity filter reject any glyph + ID combos?
+## Open
+- The game's nickname filter could, rarely, reject a random letter combination: then pick another purpose or edit a character (the check letter will flag it, so OverPoke simply won't recognise it).
+- Searching by purpose isn't possible with plain letters (prefix search collides with species names); searching by ID prefix (e.g. `CWQ`) finds one Pokémon.

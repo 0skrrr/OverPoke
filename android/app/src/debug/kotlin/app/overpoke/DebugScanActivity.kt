@@ -24,6 +24,14 @@ class DebugScanActivity : Activity() {
         Thread {
             val ocr = Ocr()
             dir.listFiles()?.sortedBy { it.name }?.forEach { f ->
+                if (f.name.endsWith(".txt")) {
+                    // Pre-recorded OCR text of a detail page (tests/fixtures): parse + save only.
+                    val json = NativeCore.scanDetail(f.readText())
+                    val r = if (json == "null") "UNREADABLE" else PokemonStore.save(this, JSONObject(json))
+                        .let { "${it.summary} | name=${it.suggestion} (${it.purposeName}) named=${it.alreadyNamed}" }
+                    Log.i("OverPokeScan", "${f.name}: $r")
+                    return@forEach
+                }
                 val bmp = BitmapFactory.decodeFile(f.path) ?: return@forEach
                 // Match the capture service: frames arrive at 2/3 resolution.
                 val scaled = android.graphics.Bitmap.createScaledBitmap(bmp, bmp.width * 2 / 3, bmp.height * 2 / 3, true)
@@ -32,7 +40,11 @@ class DebugScanActivity : Activity() {
                 // Files named "<label>__name.png" are tracker screens; others are detail pages.
                 val label = f.name.substringBefore("__", "")
                 val summary: String
-                if (label == "encounter") {
+                if (label == "name") {
+                    summary = "names: " + lines.lines().filter { it.isNotBlank() }.joinToString(" | ") { l ->
+                        val t = l.substringAfter('\t'); "$t → ${NativeCore.parseName(t)}"
+                    }
+                } else if (label == "encounter") {
                     summary = "encounter: " + NativeCore.scanEncounter(lines, "wild", "normal,rock")
                 } else if (label.isNotEmpty()) {
                     val facts = org.json.JSONArray(NativeCore.scanFacts(label, lines))
@@ -40,7 +52,7 @@ class DebugScanActivity : Activity() {
                 } else {
                     val px = java.nio.ByteBuffer.allocateDirect(scaled.byteCount).also { scaled.copyPixelsToBuffer(it) }
                     val json = NativeCore.scanScreen(lines, px, scaled.width, scaled.height, scaled.rowBytes, 4)
-                    summary = if (json == "null") "UNREADABLE" else PokemonStore.save(this, JSONObject(json))
+                    summary = if (json == "null") "UNREADABLE" else PokemonStore.save(this, JSONObject(json)).let { "${it.summary} | name=${it.suggestion} (${it.purposeName}) named=${it.alreadyNamed}" }
                 }
                 val ms = (System.nanoTime() - t0) / 1_000_000
                 Log.i("OverPokeScan", "${f.name}: $summary  (${ms} ms)")

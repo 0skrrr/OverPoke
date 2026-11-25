@@ -8,6 +8,7 @@ pub mod detail;
 pub mod encounter;
 pub mod gamedata;
 pub mod ivcalc;
+pub mod naming;
 pub mod pokeid;
 pub mod screens;
 pub mod thumb;
