@@ -238,3 +238,9 @@ pub extern "system" fn Java_app_overpoke_core_NativeCore_scanScrolled(mut env: J
     let (ocr, species) = (arg(&mut env, &ocr), arg(&mut env, &species));
     ret(&env, query::scan_scrolled(&ocr, &species))
 }
+
+#[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_findNames(mut env: JNIEnv, _c: JClass, ocr: JString) -> jstring {
+    let ocr = arg(&mut env, &ocr);
+    ret(&env, query::find_names(&ocr))
+}

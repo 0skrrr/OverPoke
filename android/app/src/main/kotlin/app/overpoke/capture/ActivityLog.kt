@@ -10,11 +10,21 @@ object ActivityLog {
     private val lines = ArrayDeque<String>()
     private val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
 
+    /** Also kept in files/activity.log (last ~500 lines) so it survives restarts and can be checked. */
+    @Volatile var file: java.io.File? = null
+
     @Synchronized
     fun add(text: String) {
-        lines.addFirst("${fmt.format(Date())}  $text")
+        val line = "${fmt.format(Date())}  $text"
+        lines.addFirst(line)
         while (lines.size > MAX) lines.removeLast()
         android.util.Log.i("OverPoke", text)
+        file?.let { f ->
+            runCatching {
+                f.appendText(SimpleDateFormat("yyyy-MM-dd ", Locale.US).format(Date()) + line + "\n")
+                if (f.length() > 64_000) f.writeText(f.readLines().takeLast(500).joinToString("\n") + "\n")
+            }
+        }
     }
 
     @Synchronized

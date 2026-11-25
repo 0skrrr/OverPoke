@@ -76,6 +76,7 @@ class CaptureService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        ActivityLog.file = java.io.File(getExternalFilesDir(null), "activity.log")
         thread = HandlerThread("overpoke-frames").apply { start() }
         worker = Handler(thread.looper)
     }
@@ -238,6 +239,19 @@ class CaptureService : Service() {
     @Volatile private var current: Current? = null
 
     private fun scrolledSummary(lines: String): String {
+        // An OverPoke name anywhere on screen identifies the Pokémon by itself.
+        val names = org.json.JSONArray(NativeCore.findNames(lines))
+        if (names.length() > 0) {
+            val oid = names.getJSONObject(0).getInt("oid")
+            val row = PokemonStore.findByOid(this, oid)
+            if (row != null) {
+                val (rowId, speciesId, label) = row
+                PokemonStore.touch(this, rowId)
+                current = Current(rowId, speciesId, label, "$label  ✓ named", SystemClock.uptimeMillis())
+            } else {
+                ActivityLog.add("name with ID $oid on screen, but no saved Pokémon has that ID")
+            }
+        }
         val c = current ?: return "● couldn't read this Pokémon"
         val s = org.json.JSONObject(NativeCore.scanScrolled(lines, c.speciesId).takeIf { it != "null" } ?: return "● ${c.summary}")
         if (!s.getBoolean("consistent")) return "● couldn't read this Pokémon"

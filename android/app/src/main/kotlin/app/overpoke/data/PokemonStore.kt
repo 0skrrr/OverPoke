@@ -139,6 +139,17 @@ object PokemonStore {
         return Db.get(ctx).writableDatabase.update("pokemon", cv, "id = ?", arrayOf(rowId.toString())) > 0
     }
 
+    /** A saved Pokémon by its OverPoke ID: (row id, species id, display name for the bubble). */
+    fun findByOid(ctx: Context, oid: Int): Triple<Long, String, String>? =
+        Db.get(ctx).readableDatabase.rawQuery(
+            "SELECT id, species_id, COALESCE(nickname, species_id) FROM pokemon WHERE oid = ? AND gone_at IS NULL",
+            arrayOf(oid.toString()),
+        ).use { c -> if (c.moveToFirst()) Triple(c.getLong(0), c.getString(1), c.getString(2)) else null }
+
+    fun touch(ctx: Context, rowId: Long) {
+        Db.get(ctx).writableDatabase.update("pokemon", ContentValues().apply { put("last_seen", System.currentTimeMillis()) }, "id = ?", arrayOf(rowId.toString()))
+    }
+
     private fun byOid(db: android.database.sqlite.SQLiteDatabase, oid: Int, species: String): Pair<Long, Int>? =
         db.rawQuery("SELECT id, cp FROM pokemon WHERE oid = ? AND (species_id = ? OR species_id = '$UNKNOWN_SPECIES')", arrayOf(oid.toString(), species))
             .use { c -> if (c.moveToFirst()) c.getLong(0) to c.getInt(1) else null }

@@ -377,3 +377,33 @@ pub fn scan_scrolled(ocr: &str, species_id: &str) -> String {
     })
     .to_string()
 }
+
+
+/// Every OverPoke name visible anywhere on screen (any line, not just the name row):
+/// JSON array of {oid, iv, purpose}. Used when the page can't be read in full.
+pub fn find_names(ocr: &str) -> String {
+    let lines = overpoke_core::detail::parse_lines(ocr);
+    let mut seen = Vec::new();
+    let out: Vec<Value> = lines
+        .iter()
+        .filter_map(|l| overpoke_core::naming::parse(&l.text))
+        .filter(|p| {
+            let new = !seen.contains(&p.oid);
+            seen.push(p.oid);
+            new
+        })
+        .map(|p| json!({ "oid": p.oid, "iv": [p.iv.atk, p.iv.def, p.iv.sta], "purpose": p.purpose.letter().to_string() }))
+        .collect();
+    Value::Array(out).to_string()
+}
+
+#[cfg(test)]
+mod names_tests {
+    #[test]
+    fn finds_name_on_scrolled_page() {
+        let ocr = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../overpoke-core/tests/fixtures/detail_scrolled_082930.txt")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&super::find_names(&ocr)).unwrap();
+        assert_eq!(v[0]["oid"], 3);
+        assert_eq!(v[0]["iv"], serde_json::json!([13, 13, 15]));
+    }
+}
