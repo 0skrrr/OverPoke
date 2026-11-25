@@ -264,6 +264,21 @@ pub fn scan_facts(label: &str, ocr: &str) -> String {
             Fact::Weather { condition, boosted } => json!({ "kind": "weather", "condition": condition, "boosted": boosted }),
             Fact::StorageSearch { query, results } => json!({ "kind": "search", "query": query, "results": results }),
             Fact::TagList { tags, sheet } => json!({ "kind": "tagList", "tags": tags, "sheet": sheet }),
+            Fact::GymBadge { name, victories, time_defended, treats, defending } => json!({
+                "kind": "gymBadge", "name": name, "victories": victories, "timeDefended": time_defended,
+                "treats": treats, "defending": defending,
+            }),
+            Fact::GymName { name, truncated } => json!({ "kind": "gymName", "name": name, "truncated": truncated }),
+            Fact::BuddyHistory { species, days, last_together, caught_date, caught_place, activities } => {
+                let sp = overpoke_core::gamedata::embedded().and_then(|g| {
+                    g.species_by_name(&species).into_iter().find(|s| !s.has(overpoke_core::gamedata::tag::SHADOW) && !s.has(overpoke_core::gamedata::tag::MEGA))
+                });
+                json!({
+                    "kind": "buddy", "species": species, "speciesId": sp.map(|s| s.id.clone()), "speciesName": sp.map(|s| s.name.clone()),
+                    "days": days, "lastTogether": last_together, "caughtDate": caught_date, "caughtPlace": caught_place,
+                    "activities": activities.into_iter().map(|(k, v)| (k, Value::String(v))).collect::<serde_json::Map<String, Value>>(),
+                })
+            }
         })
         .collect();
     Value::Array(facts).to_string()
@@ -448,4 +463,11 @@ mod partial_tests {
         assert_eq!(v["weight"], "55.22");
         assert_eq!(v["height"], "1.44");
     }
+}
+
+/// Gym badge tier from the frame colour on a gym badge page: 0 none, 1 bronze, 2 silver, 3 gold;
+/// -1 when it can't be told.
+pub fn gym_tier(ocr: &str, px: Pixels) -> i32 {
+    let lines = overpoke_core::detail::parse_lines(ocr);
+    overpoke_core::badges::gym_tier(px.buf, px.width, px.height, px.stride, px.pixel_stride, &lines).map_or(-1, |t| t as i32)
 }

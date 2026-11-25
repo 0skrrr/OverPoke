@@ -162,3 +162,20 @@ fn favourite_star() {
     assert_eq!(check("fav_yes_groudon", "0.3385 0.0549 0.5975 0.0860\tCP2336\n"), Some(true));
     assert_eq!(check("fav_no_groudon", "0.1 0.9 0.3 0.95\tGROUDON CANDY\n"), None);
 }
+
+/// Gym badge tier from the frame colour (real pages, right half blacked out).
+#[test]
+fn gym_badge_tiers() {
+    use overpoke_core::badges::gym_tier;
+    let dir = env!("CARGO_MANIFEST_DIR");
+    let centred = parse_lines("0.3119 0.5000 0.6752 0.5132\tTOTAL GYM ACTIVITY\n");
+    let tier = |f: &str| {
+        let img = image::open(format!("{dir}/tests/fixtures/gym_tier_{f}.png")).unwrap().to_rgba8();
+        let (w, h) = img.dimensions();
+        gym_tier(img.as_raw(), w as usize, h as usize, w as usize * 4, 4, &centred)
+    };
+    assert_eq!(tier("bronze"), Some(1));
+    assert_eq!(tier("silver"), Some(2));
+    assert_eq!(tier("gold"), Some(3));
+    assert_eq!(tier("none"), Some(0));
+}

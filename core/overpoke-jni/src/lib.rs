@@ -172,6 +172,34 @@ pub extern "system" fn Java_app_overpoke_core_NativeCore_scanScreen(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_gymTier(
+    mut env: JNIEnv,
+    _c: JClass,
+    ocr: JString,
+    buffer: JByteBuffer,
+    width: jint,
+    height: jint,
+    row_stride: jint,
+    pixel_stride: jint,
+) -> jint {
+    let ocr = arg(&mut env, &ocr);
+    match (env.get_direct_buffer_address(&buffer), env.get_direct_buffer_capacity(&buffer)) {
+        // SAFETY: live direct ByteBuffer owned by the caller for the duration of this call.
+        (Ok(ptr), Ok(cap)) if !ptr.is_null() => query::gym_tier(
+            &ocr,
+            query::Pixels {
+                buf: unsafe { std::slice::from_raw_parts(ptr, cap) },
+                width: width as usize,
+                height: height as usize,
+                stride: row_stride as usize,
+                pixel_stride: pixel_stride as usize,
+            },
+        ),
+        _ => -1,
+    }
+}
+
+#[no_mangle]
 pub extern "system" fn Java_app_overpoke_core_NativeCore_scanFacts(mut env: JNIEnv, _c: JClass, label: JString, ocr: JString) -> jstring {
     let label = arg(&mut env, &label);
     let ocr = arg(&mut env, &ocr);

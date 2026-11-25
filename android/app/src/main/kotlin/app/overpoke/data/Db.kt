@@ -35,6 +35,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
         if (oldVersion < 6) exec(db, MIGRATION_6)
         if (oldVersion < 7) exec(db, MIGRATION_7)
         if (oldVersion < 8) exec(db, MIGRATION_8)
+        if (oldVersion < 9) exec(db, MIGRATION_9)
     }
 
     private fun exec(db: SQLiteDatabase, sql: String) =
@@ -49,7 +50,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
     }
 
     companion object {
-        private const val VERSION = 8
+        private const val VERSION = 9
 
         /** v2: detail-page scans — fingerprint (weight/height) and IV ambiguity. */
         private val MIGRATION_2 = """
@@ -100,6 +101,22 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
             DELETE FROM gift WHERE friend_id IN (SELECT id FROM friend WHERE trainer_name = 'ME');
             DELETE FROM friend WHERE trainer_name = 'ME';
             DELETE FROM trainer_stat WHERE key LIKE 'friend:ME:%'
+        """.trimIndent()
+
+        /** v9: gym badge page numbers and the Buddy History. */
+        private val MIGRATION_9 = """
+            ALTER TABLE gym_badge ADD COLUMN victories INTEGER;
+            ALTER TABLE gym_badge ADD COLUMN time_defended TEXT;
+            ALTER TABLE gym_badge ADD COLUMN treats INTEGER;
+            ALTER TABLE gym_badge ADD COLUMN defending TEXT;
+            ALTER TABLE gym_badge ADD COLUMN defending_at INTEGER;
+            ALTER TABLE gym_badge ADD COLUMN truncated INTEGER NOT NULL DEFAULT 0;
+            CREATE TABLE buddy_history (
+                species TEXT PRIMARY KEY, species_id TEXT, days INTEGER, last_together TEXT,
+                caught_date TEXT, caught_place TEXT, walk_km REAL, treats INTEGER, play INTEGER,
+                battles INTEGER, snapshots INTEGER, new_places INTEGER, routes INTEGER,
+                last_seen INTEGER NOT NULL
+            )
         """.trimIndent()
 
         @Volatile private var instance: Db? = null

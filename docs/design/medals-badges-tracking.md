@@ -1,6 +1,22 @@
 # OverPoke: Medals, Gym Badges & Trainer Stats
 
-Status: draft v1 (2026-11-23). Read-only, as always.
+Status: gym badges and Buddy History implemented (2026-11-25); medals still need a real medal
+detail frame. Read-only, as always.
+
+## Implemented
+- **Gym badge page** (`gym_detail`): name (wrapped titles joined), victories, time defended,
+  treats, and the "TIME DEFENDING" timer when one of your Pokémon is in that gym. Skipped while
+  swiping between badges (title off-centre). **Tier from the diamond frame's colour**, walking in
+  from the left so the photo inside never counts: bronze ≈ 222,148,100, silver ≈ 152,187,200,
+  gold ≈ 235,200,70 (shaded edges told apart by green); no frame = no badge level. Platinum's
+  colour hasn't been seen yet: unknown tiers never overwrite a stored one.
+- **Gym badge grid** (`gym_badges`): names; ones cut short ("…", read as "." or ".." by ML Kit)
+  are merged with the full name when the badge page is opened. Gym names also match with a few
+  characters off (accents dropped by OCR).
+- **Buddy History** (`buddy_history`): days together, last time together, caught date and place,
+  walk km, treats, play, battles, snapshots, new places, routes. The two scroll halves are merged
+  per species; the species must be a real Pokémon name.
+- Trainer tab → "Gym badges" (gyms with a defender first, then by tier) and "Buddies".
 
 ## 1. What to track
 

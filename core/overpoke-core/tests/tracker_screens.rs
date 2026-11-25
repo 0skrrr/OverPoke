@@ -5,7 +5,9 @@ use overpoke_core::screens::{read, Fact};
 
 fn facts(label: &str) -> Vec<Fact> {
     let p = format!("{}/tests/fixtures/screen_{label}.txt", env!("CARGO_MANIFEST_DIR"));
-    read(label, &parse_lines(&std::fs::read_to_string(p).unwrap()))
+    // Fixture variants ("gym_detail_wrapped") use the screen label before the variant name.
+    let screen = ["gym_detail", "buddy_history"].into_iter().find(|s| label.starts_with(s)).unwrap_or(label);
+    read(screen, &parse_lines(&std::fs::read_to_string(p).unwrap()))
 }
 
 fn counter(f: &[Fact], key: &str) -> Option<(u32, Option<u32>)> {
@@ -166,4 +168,92 @@ fn own_profile_is_never_a_friend() {
     let l = parse_lines(ocr);
     assert!(read("friend_profile", &l).iter().all(|f| !matches!(f, Fact::FriendProfile { .. })));
     assert!(read("profile_me", &l).contains(&Fact::TrainerStat { key: "name".into(), value: "TrainerOne".into() }));
+}
+
+#[test]
+fn gym_badge_page_with_defender() {
+    let f = facts("gym_detail");
+    assert_eq!(
+        f,
+        vec![Fact::GymBadge {
+            name: "Svatý obrázek Panny Marie s Ježíškem Hrobice".into(),
+            victories: None,
+            time_defended: Some("6h 51m".into()),
+            treats: None,
+            defending: Some("1d 45:53:59".into()),
+        }]
+    );
+}
+
+#[test]
+fn gym_badge_page_wrapped_name_and_swipe() {
+    let f = facts("gym_detail_wrapped");
+    assert!(matches!(&f[..], [Fact::GymBadge { name, defending: None, .. }] if name == "Základní kámen stezky pro pěší a cyklisty Zlín - Podvesná"), "{f:?}");
+    // Mid-swipe: off-centre title, nothing read.
+    let p = format!("{}/tests/fixtures/screen_gym_detail_swiping.txt", env!("CARGO_MANIFEST_DIR"));
+    assert!(read("gym_detail", &parse_lines(&std::fs::read_to_string(p).unwrap())).is_empty());
+}
+
+#[test]
+fn gym_badge_grid_names() {
+    let f = facts("gym_badges");
+    let names: Vec<(String, bool)> = f.iter().filter_map(|x| if let Fact::GymName { name, truncated } = x { Some((name.clone(), *truncated)) } else { None }).collect();
+    assert!(names.contains(&("Svatý obrázek Panny Marie s".into(), true)), "{names:?}");
+    assert!(names.contains(&("Lípy Svobody".into(), false)), "{names:?}");
+    assert!(names.contains(&("Hvozdenská zastavení #1".into(), false)), "{names:?}");
+    assert!(names.contains(&("Pop".into(), false)), "{names:?}");
+    // "Socha planety u" is cut by the screen edge.
+    assert!(!names.iter().any(|n| n.0.starts_with("Socha planety")), "{names:?}");
+}
+
+#[test]
+fn buddy_history_both_halves() {
+    let f = facts("buddy_history");
+    let Some(Fact::BuddyHistory { species, days, last_together, caught_date, caught_place, activities }) = f.first() else { panic!("{f:?}") };
+    assert_eq!(species, "VOLCANION");
+    assert_eq!(*days, Some(8));
+    assert_eq!(last_together.as_deref(), Some("15/11/2026 - 23/11/2026"));
+    assert_eq!(caught_date.as_deref(), Some("15/11/2026"));
+    assert_eq!(caught_place.as_deref(), Some("Veselá, Zlínský kraj, Czechia"));
+    assert!(activities.contains(&("walk_km".into(), "43.49".into())), "{activities:?}");
+    assert!(activities.contains(&("treats".into(), "16".into())));
+
+    let f = facts("buddy_history_lower");
+    let Some(Fact::BuddyHistory { species, days: None, activities, .. }) = f.first() else { panic!("{f:?}") };
+    assert_eq!(species, "VOLCANION");
+    assert!(activities.contains(&("snapshots".into(), "13".into())), "{activities:?}");
+    assert!(activities.contains(&("new_places".into(), "7".into())));
+
+    // Caught date on its own line next to "CAUGHT".
+    let f = facts("buddy_history_keldeo");
+    let Some(Fact::BuddyHistory { species, caught_date, days, .. }) = f.first() else { panic!("{f:?}") };
+    assert_eq!((species.as_str(), caught_date.as_deref(), *days), ("KELDEO", Some("29/11/2025"), Some(4)));
+}
+
+/// ML Kit text (phone OCR): "TOTALGYM ACTIVITY" without a space, "Om Os" for 0m 0s.
+#[test]
+fn gym_page_ml_kit_spacing() {
+    let ocr = "0.1500 0.6026 0.3000 0.6121\tVICTORIES\n0.2188 0.6299 0.2313 0.6422\t1\n0.4521 0.0424 0.6083 0.0640\tU Johana\n0.3313 0.5009 0.6896 0.5104\tTOTALGYM ACTIVITY\n0.3958 0.6026 0.6292 0.6121\tTIME DEFENDED\n0.4646 0.6299 0.5646 0.6422\tOm Os\n0.7479 0.6026 0.8562 0.6121\tTREATS\n";
+    assert_eq!(
+        read("gym_detail", &parse_lines(ocr)),
+        vec![Fact::GymBadge { name: "U Johana".into(), victories: Some(1), time_defended: Some("0m 0s".into()), treats: None, defending: None }]
+    );
+}
+
+/// ML Kit splits "VOLCANION" / "CANDY" into close lines; the species is never "CANDY".
+#[test]
+fn buddy_lower_half_ml_kit() {
+    let ocr = "0.1937 0.0405 0.4708 0.0612\tWalk together\n0.7333 0.0433 0.9146 0.0584\t43.49 km\n0.1479 0.4981 0.2937 0.5104\tVOLCANION\n0.1521 0.5141 0.2354 0.5226\tCANDY\n0.4313 0.4416 0.5667 0.4520\tCANDIES\n";
+    let f = read("buddy_history", &parse_lines(ocr));
+    assert!(matches!(&f[..], [Fact::BuddyHistory { species, .. }] if species == "VOLCANION"), "{f:?}");
+    let ocr = "0.1521 0.5141 0.2354 0.5226\tCANDY\n0.4313 0.4416 0.5667 0.4520\tCANDIES\n";
+    assert!(read("buddy_history", &parse_lines(ocr)).is_empty());
+}
+
+#[test]
+fn grid_names_cut_short_by_ml_kit() {
+    let ocr = "0.0675 0.2602 0.2701 0.2762\tSvatý obrázek\n0.0543 0.2771 0.2863 0.2953\tPanny Marie s.\n0.3601 0.4504 0.6109 0.4637\tModern Art Statue on Ná..\n";
+    let f = read("gym_badges", &parse_lines(ocr));
+    assert!(f.contains(&Fact::GymName { name: "Svatý obrázek Panny Marie s".into(), truncated: true }), "{f:?}");
+    assert!(f.contains(&Fact::GymName { name: "Modern Art Statue on Ná".into(), truncated: true }), "{f:?}");
 }

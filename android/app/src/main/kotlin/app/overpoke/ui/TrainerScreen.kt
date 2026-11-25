@@ -29,7 +29,9 @@ import app.overpoke.data.Db
 
 private data class Ctr(val key: String, val value: Int, val max: Int?)
 
-private enum class TrainerTab(val label: String) { Overview("Overview"), Friends("Friends"), Gifts("Gifts"), Items("Items"), Eggs("Eggs") }
+private enum class TrainerTab(val label: String) {
+    Overview("Overview"), Friends("Friends"), Gifts("Gifts"), Items("Items"), Eggs("Eggs"), Gyms("Gym badges"), Buddies("Buddies")
+}
 
 private fun <T> Cursor.rows(map: Cursor.() -> T): List<T> = use { buildList { while (moveToNext()) add(map()) } }
 
@@ -49,6 +51,8 @@ fun TrainerScreen(modifier: Modifier) {
             TrainerTab.Gifts -> Gifts()
             TrainerTab.Items -> Items()
             TrainerTab.Eggs -> Eggs()
+            TrainerTab.Gyms -> Gyms()
+            TrainerTab.Buddies -> Buddies()
         }
     }
 }
@@ -186,6 +190,80 @@ private fun Eggs() {
                 val walked = kotlin.math.ceil((r[1]?.toDouble() ?: 0.0) * 10 - 1e-9) / 10
                 Text("${r[0]} km egg · %.1f km walked".format(walked), fontWeight = FontWeight.SemiBold)
                 if (r[2] != null) Text("Received in ${r[2]}" + (r[3]?.let { " on $it" } ?: ""), style = MaterialTheme.typography.bodySmall)
+            }
+            HorizontalDivider()
+        }
+    }
+}
+
+private val TIERS = listOf("No badge", "Bronze", "Silver", "Gold", "Platinum")
+
+@Composable
+private fun Gyms() {
+    val db = Db.get(LocalContext.current).readableDatabase
+    // Gyms with a Pokémon of yours first, then by badge level.
+    val rows = remember {
+        db.rawQuery(
+            """SELECT name, tier, victories, time_defended, treats, defending, defending_at, truncated, last_seen
+               FROM gym_badge ORDER BY defending IS NULL, tier IS NULL, tier DESC, name COLLATE NOCASE""",
+            null,
+        ).rows {
+            listOf(getString(0), if (isNull(1)) null else getInt(1).toString(), if (isNull(2)) null else getInt(2).toString(), getString(3),
+                if (isNull(4)) null else getInt(4).toString(), getString(5), if (isNull(6)) null else getLong(6).toString(), getInt(7).toString(), getLong(8).toString())
+        }
+    }
+    if (rows.isEmpty()) { Hint("Open Profile → Gym badges and tap through your badges once."); return }
+    val byTier = rows.groupingBy { it[1]?.toInt() }.eachCount()
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        item {
+            Text(
+                "${rows.size} gyms · " + (3 downTo 1).mapNotNull { t -> byTier[t]?.let { "$it ${TIERS[t].lowercase()}" } }.joinToString(" · "),
+                style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(vertical = 8.dp),
+            )
+        }
+        items(rows.size) { i ->
+            val r = rows[i]
+            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                Row {
+                    Text(r[0]!! + if (r[7] == "1") "…" else "", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text(r[1]?.toInt()?.let { TIERS.getOrNull(it) } ?: "—", style = MaterialTheme.typography.labelLarge)
+                }
+                r[5]?.let { Text("🛡 Your Pokémon is defending here: $it (seen ${ago(r[6]?.toLong())})", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+                val nums = listOfNotNull(r[2]?.let { "$it victories" }, r[3]?.let { "defended $it" }, r[4]?.let { "$it treats" })
+                Text((nums + "seen ${ago(r[8]?.toLong())}").joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+            }
+            HorizontalDivider()
+        }
+    }
+}
+
+@Composable
+private fun Buddies() {
+    val db = Db.get(LocalContext.current).readableDatabase
+    val rows = remember {
+        db.rawQuery(
+            """SELECT species, days, last_together, caught_date, caught_place, walk_km, treats, play, battles, snapshots, new_places, routes
+               FROM buddy_history ORDER BY days IS NULL, days DESC""",
+            null,
+        ).rows { List(12) { i -> if (isNull(i)) null else getString(i) } }
+    }
+    if (rows.isEmpty()) { Hint("Open Profile → Buddy History and look at your buddies once (scroll down for the activities)."); return }
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        item { Text("${rows.size} buddies", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(vertical = 8.dp)) }
+        items(rows.size) { i ->
+            val r = rows[i]
+            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                Row {
+                    Text(r[0]!!, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    r[1]?.let { Text("$it days together", style = MaterialTheme.typography.labelLarge) }
+                }
+                r[2]?.let { Text("Last time together: $it", style = MaterialTheme.typography.bodySmall) }
+                if (r[3] != null || r[4] != null) Text("Caught " + listOfNotNull(r[3], r[4]).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                val acts = listOfNotNull(
+                    r[5]?.let { "$it km walked" }, r[6]?.let { "$it treats" }, r[7]?.let { "$it play" }, r[8]?.let { "$it battles" },
+                    r[9]?.let { "$it snapshots" }, r[10]?.let { "$it new places" }, r[11]?.let { "$it routes" },
+                )
+                if (acts.isNotEmpty()) Text(acts.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
             }
             HorizontalDivider()
         }

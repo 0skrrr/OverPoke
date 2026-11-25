@@ -55,6 +55,11 @@ class DebugScanActivity : Activity() {
                     summary = "encounter: " + NativeCore.scanEncounter(lines, "wild", "normal,rock")
                 } else if (label.isNotEmpty()) {
                     val facts = org.json.JSONArray(NativeCore.scanFacts(label, lines))
+                    if (label == "gym_detail") {
+                        val px = java.nio.ByteBuffer.allocateDirect(scaled.byteCount).also { scaled.copyPixelsToBuffer(it) }
+                        val tier = NativeCore.gymTier(lines, px, scaled.width, scaled.height, scaled.rowBytes, 4)
+                        for (i in 0 until facts.length()) facts.getJSONObject(i).takeIf { it.getString("kind") == "gymBadge" }?.put("tier", tier)
+                    }
                     summary = "$label: ${FactsStore.save(this, facts)} facts " + facts.toString().take(300)
                 } else {
                     val px = java.nio.ByteBuffer.allocateDirect(scaled.byteCount).also { scaled.copyPixelsToBuffer(it) }

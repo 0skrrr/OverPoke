@@ -131,6 +131,13 @@ fn main() -> ExitCode {
                 None => println!("UNRESOLVED"),
             }
         }),
+        Some("tier") if args.len() == 4 => image::open(&args[2]).map_err(|e| e.to_string()).and_then(|img| {
+            let img = img.to_rgba8();
+            let (w, h) = img.dimensions();
+            let lines = overpoke_core::detail::parse_lines(&std::fs::read_to_string(&args[3]).map_err(|e| e.to_string())?);
+            println!("{:?}", overpoke_core::badges::gym_tier(img.as_raw(), w as usize, h as usize, w as usize * 4, 4, &lines));
+            Ok(())
+        }),
         Some("facts") if args.len() == 4 => std::fs::read_to_string(&args[3]).map_err(|e| e.to_string()).map(|t| {
             let lines = overpoke_core::detail::parse_lines(&t);
             for f in overpoke_core::screens::read(&args[2], &lines) {

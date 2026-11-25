@@ -55,6 +55,9 @@ object FactsStore {
                     }
                     "giftOpened" -> giftOpened(db, f, now)
                     "gridCard" -> gridCard(db, f, now, searchTag)?.let { cards += it }
+                    "gymBadge" -> gymBadge(db, f, now)
+                    "gymName" -> gymName(db, f, now)
+                    "buddy" -> buddy(db, f, now)
                     "egg" -> eggs += f
                     "eggDetail" -> eggDetail(db, f, now)
                 }
@@ -197,6 +200,81 @@ object FactsStore {
             put("oid", oid); put("species_id", UNKNOWN_SPECIES); put("nickname", f.getString("name")); put("first_seen", now)
         }).takeIf { it > 0 }
         return db.rawQuery("SELECT id FROM pokemon WHERE oid = ?", arrayOf(oid.toString())).use { c -> if (c.moveToFirst()) c.getLong(0) else null }
+    }
+
+    /**
+     * A gym name as stored: exact, then a grid name cut short with "..." (a prefix), then within
+     * a few characters (OCR drops accents now and then: "svetové" / "světové").
+     */
+    private fun findGym(db: SQLiteDatabase, name: String): Pair<String, Boolean>? {
+        val rows = db.rawQuery("SELECT name, truncated FROM gym_badge", null)
+            .use { c -> buildList { while (c.moveToNext()) add(c.getString(0) to (c.getInt(1) == 1)) } }
+        rows.firstOrNull { it.first == name }?.let { return it }
+        val key = Fuzzy.norm(name)
+        rows.firstOrNull { it.second && key.startsWith(Fuzzy.norm(it.first)) }?.let { return it }
+        val allowed = maxOf(1, key.length / 12)
+        return rows
+            .map { it to Fuzzy.distance(key, Fuzzy.norm(it.first), allowed) }
+            .filter { it.second <= allowed }
+            .minByOrNull { it.second }?.first
+    }
+
+    private fun gymBadge(db: SQLiteDatabase, f: JSONObject, now: Long) {
+        val name = f.getString("name")
+        val cv = ContentValues().apply {
+            put("last_seen", now)
+            f.optIntOrNull("victories")?.let { put("victories", it) }
+            f.optStringOrNull("timeDefended")?.let { put("time_defended", it) }
+            f.optIntOrNull("treats")?.let { put("treats", it) }
+            // The page always shows the timer when a Pokémon of the user's is there.
+            val defending = f.optStringOrNull("defending")
+            if (defending != null) { put("defending", defending); put("defending_at", now) } else { putNull("defending"); putNull("defending_at") }
+            f.optInt("tier", -1).takeIf { it >= 0 }?.let { put("tier", it) }
+        }
+        val found = findGym(db, name)
+        if (found == null) {
+            db.insert("gym_badge", null, cv.apply { put("name", name); put("truncated", 0) })
+        } else {
+            // A full name replaces a shortened grid name.
+            if (found.second) cv.apply { put("name", name); put("truncated", 0) }
+            db.update("gym_badge", cv, "name = ?", arrayOf(found.first))
+        }
+    }
+
+    private fun gymName(db: SQLiteDatabase, f: JSONObject, now: Long) {
+        val name = f.getString("name")
+        val truncated = f.optBoolean("truncated")
+        val key = Fuzzy.norm(name)
+        val existing = if (truncated) {
+            db.rawQuery("SELECT name FROM gym_badge", null).use { c ->
+                buildList { while (c.moveToNext()) add(c.getString(0)) }
+            }.firstOrNull { Fuzzy.norm(it).startsWith(key) }
+        } else findGym(db, name)?.first
+        if (existing != null) {
+            db.update("gym_badge", ContentValues().apply { put("last_seen", now) }, "name = ?", arrayOf(existing))
+        } else {
+            db.insertWithOnConflict("gym_badge", null, ContentValues().apply {
+                put("name", name); put("truncated", truncated); put("last_seen", now)
+            }, SQLiteDatabase.CONFLICT_IGNORE)
+        }
+    }
+
+    private fun buddy(db: SQLiteDatabase, f: JSONObject, now: Long) {
+        val species = f.optStringOrNull("speciesName") ?: f.getString("species").lowercase().replaceFirstChar { it.uppercase() }
+        val cv = ContentValues().apply {
+            put("last_seen", now)
+            f.optStringOrNull("speciesId")?.let { put("species_id", it) }
+            f.optIntOrNull("days")?.let { put("days", it) }
+            f.optStringOrNull("lastTogether")?.let { put("last_together", it) }
+            f.optStringOrNull("caughtDate")?.let { put("caught_date", it) }
+            f.optStringOrNull("caughtPlace")?.let { put("caught_place", it) }
+            val a = f.optJSONObject("activities")
+            a?.optString("walk_km")?.toDoubleOrNull()?.let { put("walk_km", it) }
+            for (k in listOf("treats", "play", "battles", "snapshots", "new_places", "routes")) a?.optString(k)?.toIntOrNull()?.let { put(k, it) }
+        }
+        if (db.update("buddy_history", cv, "species = ?", arrayOf(species)) == 0) {
+            db.insert("buddy_history", null, cv.apply { put("species", species) })
+        }
     }
 
     /** The egg grid is a complete list: replace the current set. */

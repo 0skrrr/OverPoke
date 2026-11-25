@@ -45,6 +45,9 @@ object NativeCore {
     @JvmStatic external fun raidCounters(bossId: String, tier: Int, weather: String, owned: String, n: Int): String
     /** Tracker facts (counters, friends, gifts, items, eggs, stats) for a classified screen: JSON array. */
     @JvmStatic external fun scanFacts(label: String, ocr: String): String
+
+    /** Gym badge tier on a gym badge page (frame colour): 0 none, 1 bronze, 2 silver, 3 gold, -1 unknown. */
+    @JvmStatic external fun gymTier(ocr: String, buffer: ByteBuffer, width: Int, height: Int, rowStride: Int, pixelStride: Int): Int
     /** Detail page plus appraisal bars when visible; `buffer` is the RGBA frame the OCR came from. */
     @JvmStatic external fun scanScreen(ocr: String, buffer: ByteBuffer, width: Int, height: Int, rowStride: Int, pixelStride: Int): String
 

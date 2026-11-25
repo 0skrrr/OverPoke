@@ -2,6 +2,7 @@
 //! No Android dependencies, so it is fully testable on the desktop.
 
 pub mod appraisal;
+pub mod badges;
 pub mod classify;
 pub mod damage;
 pub mod detail;

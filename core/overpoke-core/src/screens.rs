@@ -33,6 +33,20 @@ pub enum Fact {
     /// as they are visible. Neighbours in this list are really neighbours. `sheet`: from the
     /// "TAG 1 POKÉMON" sheet, which shows the whole list at once (the Tags tab shows ~4).
     TagList { tags: Vec<String>, sheet: bool },
+    /// A gym badge page. Numbers drawn in faint grey (zeros) aren't read: `None` = not seen.
+    /// `defending`: the "TIME DEFENDING" timer when one of the user's Pokémon is in that gym.
+    GymBadge { name: String, victories: Option<u32>, time_defended: Option<String>, treats: Option<u32>, defending: Option<String> },
+    /// A name in the gym badge grid; long names end in "..." (`truncated`).
+    GymName { name: String, truncated: bool },
+    /// Buddy History page (either scroll half). `species` is the name the game shows, upper case.
+    BuddyHistory {
+        species: String,
+        days: Option<u32>,
+        last_together: Option<String>,
+        caught_date: Option<String>,
+        caught_place: Option<String>,
+        activities: Vec<(String, String)>,
+    },
 }
 
 fn up(s: &str) -> String {
@@ -363,6 +377,148 @@ pub fn storage_grid(lines: &[Line]) -> Vec<Fact> {
     out
 }
 
+/// The page is at rest (not mid-swipe between badges): its title and the "TOTAL GYM ACTIVITY"
+/// heading are centred.
+fn gym_page_centred(lines: &[Line]) -> bool {
+    // Compared without spaces: ML Kit reads "TOTALGYM ACTIVITY" now and then.
+    lines.iter().any(|l| up(&l.text).replace(' ', "").contains("TOTALGYMACTIVITY") && (l.cx() - 0.5).abs() < 0.04)
+}
+
+/// Value under a small caps label ("VICTORIES" → "26").
+fn value_under(lines: &[Line], label: &str) -> Option<String> {
+    let l = lines.iter().find(|l| up(&l.text).trim() == label)?;
+    lines
+        .iter()
+        .filter(|o| o.t > l.b - 0.003 && o.t - l.b < 0.03 && (o.cx() - l.cx()).abs() < 0.1)
+        .min_by(|a, b| a.t.total_cmp(&b.t))
+        .map(|o| o.text.trim().to_string())
+}
+
+/// Gym badge page: the name (centred at the top, may wrap onto two lines) and the activity
+/// numbers. Skipped while swiping between badges.
+pub fn gym_detail(lines: &[Line]) -> Vec<Fact> {
+    if !gym_page_centred(lines) {
+        return vec![];
+    }
+    let mut top: Vec<&Line> = lines.iter().filter(|l| l.t < 0.11 && (l.cx() - 0.5).abs() < 0.08).collect();
+    top.sort_by(|a, b| a.t.total_cmp(&b.t));
+    let name = top.iter().map(|l| l.text.trim()).collect::<Vec<_>>().join(" ");
+    if name.chars().filter(|c| c.is_alphabetic()).count() < 2 {
+        return vec![];
+    }
+    let n = |label: &str| value_under(lines, label).and_then(|v| num(&v)).map(|v| v as u32);
+    let defending = lines
+        .iter()
+        .find(|l| up(&l.text).trim() == "TIME DEFENDING")
+        .and_then(|l| below(lines, l, 0.03))
+        .map(|v| v.text.trim().to_string());
+    vec![Fact::GymBadge {
+        name,
+        victories: n("VICTORIES"),
+        // "Om Os" = "0m 0s": a letter O before a time unit is a zero.
+        time_defended: value_under(lines, "TIME DEFENDED")
+            .map(|v| v.split_whitespace().map(|w| if w.len() >= 2 && w.starts_with(['O', 'o']) && w[1..].chars().all(|c| "dhms".contains(c)) { format!("0{}", &w[1..]) } else { w.to_string() }).collect::<Vec<_>>().join(" "))
+            .filter(|v| v.chars().any(|c| c.is_ascii_digit())),
+        treats: n("TREATS"),
+        defending,
+    }]
+}
+
+/// Gym badge grid: each card's name is one or two short lines under the badge.
+pub fn gym_badges(lines: &[Line]) -> Vec<Fact> {
+    let mut cells: Vec<&Line> = lines
+        .iter()
+        .filter(|l| l.t > 0.1 && l.b < 0.995 && up(&l.text).trim() != "GYM BADGES" && l.text.chars().any(|c| c.is_alphabetic()))
+        .collect();
+    cells.sort_by(|a, b| a.t.total_cmp(&b.t));
+    let mut used = vec![false; cells.len()];
+    let mut out = Vec::new();
+    for i in 0..cells.len() {
+        if used[i] {
+            continue;
+        }
+        used[i] = true;
+        let mut text = cells[i].text.trim().to_string();
+        let mut last = cells[i];
+        // A second line directly below, in the same column.
+        if let Some(j) = (i + 1..cells.len()).find(|&j| !used[j] && (cells[j].cx() - last.cx()).abs() < 0.06 && cells[j].t > last.t && cells[j].t - last.b < 0.012) {
+            used[j] = true;
+            text = format!("{text} {}", cells[j].text.trim());
+            last = cells[j];
+        }
+        // The bottom row is often cut off by the screen edge: only keep complete cards.
+        if last.b > 0.97 {
+            continue;
+        }
+        // "..." is read as "...", "..", "." or "…" depending on the OCR.
+        let truncated = text.ends_with('.') || text.ends_with('…');
+        let name = text.trim_end_matches(['.', '…']).trim().to_string();
+        if name.len() >= 2 {
+            out.push(Fact::GymName { name, truncated });
+        }
+    }
+    out
+}
+
+/// Buddy History (one buddy). The upper half has days together / caught; the lower half the
+/// activity counts. Both name the species ("ACTIVITIES WITH THIS VOLCANION", "VOLCANION CANDY").
+pub fn buddy_history(lines: &[Line]) -> Vec<Fact> {
+    let species = lines
+        .iter()
+        .find_map(|l| up(&l.text).split_once("ACTIVITIES WITH THIS ").map(|(_, s)| s.trim().to_string()))
+        .or_else(|| {
+            lines
+                .iter()
+                .find(|l| up(&l.text).trim() == "CANDY")
+                .and_then(|c| {
+                    lines
+                        .iter()
+                        .filter(|o| !std::ptr::eq(*o, c) && o.t < c.t && o.b <= c.t + 0.01 && c.t - o.b < 0.02 && (o.l - c.l).abs() < 0.03)
+                        .max_by(|a, b| a.b.total_cmp(&b.b))
+                })
+                .map(|l| up(&l.text).trim().to_string())
+        });
+    // Only a real Pokémon name (never "CANDY", "CANDIES"…).
+    let real = |s: &String| crate::gamedata::embedded().is_some_and(|g| !g.species_by_name(s).is_empty());
+    let Some(species) = species.filter(real) else { return vec![] };
+    let days = lines
+        .iter()
+        .find(|l| up(&l.text).contains("TOTAL DAYS SPENT"))
+        .and_then(|t| lines.iter().filter(|o| o.b <= t.t + 0.005 && t.t - o.b < 0.04).max_by(|a, b| a.b.total_cmp(&b.b)))
+        .and_then(|l| l.text.split_whitespace().next().and_then(num))
+        .map(|v| v as u32);
+    let last_together = lines.iter().find_map(|l| l.text.split_once("together:").map(|(_, r)| r.trim().to_string()));
+    let caught = lines.iter().find(|l| up(&l.text).trim_start().starts_with("CAUGHT"));
+    let caught_date = caught.and_then(|c| {
+        let rest = c.text.trim()[6..].trim().to_string();
+        if rest.chars().filter(|ch| ch.is_ascii_digit()).count() >= 6 { Some(rest) } else { right_of(lines, c).map(|r| r.text.trim().to_string()) }
+    });
+    let caught_place = caught.and_then(|c| {
+        lines.iter().filter(|o| o.t > c.b - 0.002 && o.t - c.b < 0.03 && !std::ptr::eq(*o, c) && o.l < c.r).min_by(|a, b| a.t.total_cmp(&b.t))
+    }).map(|l| l.text.trim().to_string());
+    let mut activities = Vec::new();
+    for (label, key) in [
+        ("Walk together", "walk_km"),
+        ("Give your buddy a treat", "treats"),
+        ("Play together", "play"),
+        ("Battle together", "battles"),
+        ("Take a snapshot", "snapshots"),
+        ("Visit a new place", "new_places"),
+        ("Follow a Route together", "routes"),
+    ] {
+        // OCR sometimes clips the end of a label ("Battle tog", "Play togethel").
+        let stem = &label[..label.len().min(10)];
+        if let Some(v) = lines.iter().find(|l| l.text.trim().starts_with(stem) && l.l < 0.4).and_then(|l| right_of(lines, l)) {
+            let t = v.text.trim();
+            let value: String = t.chars().filter(|c| c.is_ascii_digit() || *c == '.').collect();
+            if !value.is_empty() {
+                activities.push((key.to_string(), value));
+            }
+        }
+    }
+    vec![Fact::BuddyHistory { species, days, last_together, caught_date, caught_place, activities }]
+}
+
 /// All facts for a screen label (from the classifier).
 pub fn read(label: &str, lines: &[Line]) -> Vec<Fact> {
     let mut out = counters(lines);
@@ -377,6 +533,9 @@ pub fn read(label: &str, lines: &[Line]) -> Vec<Fact> {
         "profile_me" => profile_me(lines),
         "weather" => weather(lines),
         "tag_assign" => tag_assign(lines),
+        "gym_detail" => gym_detail(lines),
+        "gym_badges" => gym_badges(lines),
+        "buddy_history" => buddy_history(lines),
         "storage_grid" | "storage_search" => {
             let mut v = storage_grid(lines);
             v.extend(storage_search(lines));

@@ -357,7 +357,14 @@ class CaptureService : Service() {
     private fun scanTracker(image: android.media.Image, label: String) {
         val bmp = toBitmap(image)
         val summary = try {
-            val facts = org.json.JSONArray(NativeCore.scanFacts(label, ocr.read(bmp)))
+            val text = ocr.read(bmp)
+            val facts = org.json.JSONArray(NativeCore.scanFacts(label, text))
+            // Gym badge tier is the frame colour: read from this frame's pixels.
+            if (label == "gym_detail" && facts.length() > 0) {
+                val plane = image.planes[0]
+                val tier = NativeCore.gymTier(text, plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride)
+                for (i in 0 until facts.length()) facts.getJSONObject(i).takeIf { it.getString("kind") == "gymBadge" }?.put("tier", tier)
+            }
             // Remember the weather's boosted types for encounter estimates.
             for (i in 0 until facts.length()) {
                 val f = facts.getJSONObject(i)
@@ -472,6 +479,7 @@ class CaptureService : Service() {
         private val SCAN_LABELS = setOf(
             DETAIL, APPRAISAL, ENCOUNTER, "weather", "tags", "friends_list", "friend_profile", "gift_open", "items", "eggs",
             "egg_detail", "profile_me", "storage_grid", "storage_search", "tag_assign",
+            "gym_detail", "gym_badges", "buddy_history",
         )
 
         fun start(ctx: Context, resultCode: Int, data: Intent) {
