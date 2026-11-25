@@ -66,11 +66,42 @@ pub fn gym_tier(buf: &[u8], width: usize, height: usize, stride: usize, ps: usiz
 /// Storage in multi-select mode: which cards are selected (green-tinted card background).
 /// Returns `(cp, selected)` for each "CP n" line, in the order of `lines`. Measured: selected
 /// ≈ 227,248,217 (green leads red by ~20, blue by ~30); unselected ≈ 250,255,248.
-pub fn grid_selection(buf: &[u8], width: usize, height: usize, stride: usize, ps: usize, lines: &[Line]) -> Vec<(u32, bool)> {
+pub fn grid_selection(buf: &[u8], width: usize, height: usize, stride: usize, ps: usize, lines: &[Line]) -> Vec<(u32, bool, Option<String>)> {
     if buf.len() < height * stride || ps < 3 {
         return vec![];
     }
     let mut out = Vec::new();
+    let tinted = |cx: isize, cy: isize| -> Option<bool> {
+        let (mut gr, mut gb, mut n) = (0i64, 0i64, 0i64);
+        for dy in -3..=3 {
+            for dx in -3..=3 {
+                let (x, y) = (cx + dx, cy + dy);
+                if x < 0 || y < 0 || x as usize >= width || y as usize >= height {
+                    continue;
+                }
+                let i = y as usize * stride + x as usize * ps;
+                let (r, g, b) = (buf[i] as i64, buf[i + 1] as i64, buf[i + 2] as i64);
+                gr += g - r;
+                gb += g - b;
+                n += 1;
+            }
+        }
+        (n > 0).then(|| gr / n >= 15 && gb / n >= 22)
+    };
+    // Cards whose CP scrolled off the top: the card background just above the name, left of
+    // the Pokémon's picture.
+    let cards = crate::screens::storage_grid(lines);
+    for (name, l) in crate::screens::name_only_cards(lines, &cards.iter().filter(|f| matches!(f, crate::screens::Fact::GridCard { cp, .. } if *cp > 0)).cloned().collect::<Vec<_>>()) {
+        // A merged line holds several names: this name's share of it.
+        let words: Vec<&str> = l.text.split_whitespace().collect();
+        let k = words.iter().position(|w| w.contains(name.as_str())).unwrap_or(0) as f32;
+        let cx = l.l + (l.r - l.l) * (k + 0.5) / words.len().max(1) as f32;
+        let x = ((cx - 0.11) * width as f32) as isize;
+        let y = ((l.t - 0.012) * height as f32) as isize;
+        if let Some(sel) = tinted(x, y) {
+            out.push((0, sel, Some(name)));
+        }
+    }
     for l in lines.iter().filter(|l| l.t > 0.17) {
         let compact: String = l.text.to_uppercase().chars().filter(|c| !c.is_whitespace()).collect();
         let Some(cp) = compact.strip_prefix("CP").and_then(|r| r.parse::<u32>().ok()) else { continue };
@@ -92,7 +123,7 @@ pub fn grid_selection(buf: &[u8], width: usize, height: usize, stride: usize, ps
             }
         }
         if n > 0 {
-            out.push((cp, gr / n >= 15 && gb / n >= 22));
+            out.push((cp, gr / n >= 15 && gb / n >= 22, None));
         }
     }
     out

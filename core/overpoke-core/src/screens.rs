@@ -429,6 +429,28 @@ pub fn storage_grid(lines: &[Line]) -> Vec<Fact> {
             }
         }
     }
+    // A card whose CP has scrolled off the top still shows its name: an OverPoke name alone says
+    // which Pokémon it is (CP 0 = not visible).
+    for w in name_only_cards(lines, &out) {
+        out.push(Fact::GridCard { cp: 0, name: w.0 });
+    }
+    out
+}
+
+/// OverPoke names on the grid with no card CP read for them: (name, its line). Only names whose
+/// check character is right, so a stray word never becomes a card.
+pub fn name_only_cards<'a>(lines: &'a [Line], cards: &[Fact]) -> Vec<(String, &'a Line)> {
+    let used: Vec<String> = cards.iter().filter_map(|f| if let Fact::GridCard { name, .. } = f { Some(name.to_uppercase()) } else { None }).collect();
+    let mut out: Vec<(String, &Line)> = Vec::new();
+    for l in lines.iter().filter(|l| l.t > 0.17 && l.b < 0.985) {
+        for w in l.text.split_whitespace() {
+            let w = w.trim_matches(|ch: char| !ch.is_alphanumeric());
+            if w.len() < 9 || crate::naming::parse(w).is_none() || used.contains(&w.to_uppercase()) || out.iter().any(|(n, _)| n.eq_ignore_ascii_case(w)) {
+                continue;
+            }
+            out.push((w.to_string(), l));
+        }
+    }
     out
 }
 

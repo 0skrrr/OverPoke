@@ -73,8 +73,10 @@ object FactsStore {
             // A search for one species: once every result has been seen, saved Pokémon of that
             // species whose CP isn't among them no longer exist.
             if (searchFact != null && searchTag == null) {
-                val cps = (0 until facts.length()).map { facts.getJSONObject(it) }.filter { it.getString("kind") == "gridCard" }.map { it.getInt("cp") }
+                val cps = (0 until facts.length()).map { facts.getJSONObject(it) }.filter { it.getString("kind") == "gridCard" }.map { it.getInt("cp") }.filter { it > 0 }
+                val oids = (0 until facts.length()).map { facts.getJSONObject(it) }.filter { it.getString("kind") == "gridCard" && !it.isNull("oid") }.map { it.getInt("oid") }
                 SpeciesSweep.onSearch(db, searchFact.getString("query"), searchFact.getInt("results"), cps, now)
+                SpeciesSweep.onNameSearch(db, searchFact.getString("query"), searchFact.getInt("results"), oids, now)
             }
             // Storage in normal mode (cards shown, not selecting): a waiting transfer went through.
             val kinds = (0 until facts.length()).map { facts.getJSONObject(it).getString("kind") }
@@ -386,12 +388,15 @@ object FactsStore {
         val oid = f.getInt("oid")
         val iv = f.getJSONArray("iv")
         val cv = ContentValues().apply {
-            put("cp", f.getInt("cp")); put("last_seen", now); putNull("gone_at")
+            // CP 0: the card's CP had scrolled off; the name alone identified it.
+            if (f.getInt("cp") > 0) put("cp", f.getInt("cp"))
+            put("last_seen", now); putNull("gone_at")
             put("iv_atk", iv.getInt(0)); put("iv_def", iv.getInt(1)); put("iv_sta", iv.getInt(2)); put("iv_exact", 1)
         }
         val n = db.update("pokemon", cv, "oid = ?", arrayOf(oid.toString()))
         if (n == 0) return db.insert("pokemon", null, cv.apply {
             put("oid", oid); put("species_id", UNKNOWN_SPECIES); put("nickname", f.getString("name")); put("first_seen", now)
+            if (!containsKey("cp")) put("cp", 0)
         }).takeIf { it > 0 }
         return db.rawQuery("SELECT id FROM pokemon WHERE oid = ?", arrayOf(oid.toString())).use { c -> if (c.moveToFirst()) c.getLong(0) else null }
     }
@@ -536,6 +541,41 @@ object SpeciesSweep {
     }
 
     private class Session(val query: String, var at: Long) { val cps = HashMap<Int, Int>() ; var seenTotal = 0 }
+
+    private class NameSession(val prefix: String, var at: Long) { val oids = HashSet<Int>() }
+    private var nameSession: NameSession? = null
+
+    /**
+     * A search for a purpose ("xx", "qq"): the game lists the Pokémon named that way. Once every
+     * result has been seen, OverPoke-named Pokémon saved with that name that weren't among them
+     * have left (a multi-transfer whose selection OverPoke didn't fully see). A Pokémon renamed
+     * while OverPoke wasn't watching would look the same, so it only ever retires as many as
+     * OverPoke counts above the game's own storage count.
+     */
+    fun onNameSearch(db: SQLiteDatabase, query: String, results: Int, oids: List<Int>, now: Long) {
+        val q = query.trim().uppercase()
+        if (q.length != 2 || q[0] != q[1] || q[0] !in "PRHCTBXQ" || results <= 0) return
+        val s = nameSession?.takeIf { it.prefix == q && now - it.at < 120_000 } ?: NameSession(q, now).also { nameSession = it }
+        s.at = now
+        s.oids += oids
+        if (s.oids.size < results) return
+        nameSession = null
+        val expected = db.rawQuery(
+            "SELECT id, oid, nickname, cp FROM pokemon WHERE gone_at IS NULL AND oid IS NOT NULL AND nickname IS NOT NULL", null,
+        ).use { c -> buildList { while (c.moveToNext()) if (Fuzzy.nameKey(c.getString(2)).startsWith(q)) add(listOf(c.getLong(0), c.getInt(1), c.getString(2), c.getInt(3))) } }
+        val unseen = expected.filter { (it[1] as Int) !in s.oids }
+        if (unseen.isEmpty()) return
+        val alive = db.rawQuery("SELECT COUNT(*) FROM pokemon WHERE gone_at IS NULL", null).use { c -> c.moveToFirst(); c.getInt(0) }
+        val game = db.rawQuery("SELECT value FROM counter WHERE key = 'storage' AND at > ?", arrayOf((now - 3_600_000L).toString()))
+            .use { c -> if (c.moveToFirst()) c.getInt(0) else null } ?: return
+        val surplus = alive - game
+        if (unseen.size > surplus) {
+            app.overpoke.capture.ActivityLog.add("Search \"$query\": ${unseen.size} named Pokémon not shown, but OverPoke counts only $surplus too many: left as they are (${unseen.joinToString { it[2] as String }})")
+            return
+        }
+        for (g in unseen) db.update("pokemon", ContentValues().apply { put("gone_at", now) }, "id = ?", arrayOf(g[0].toString()))
+        app.overpoke.capture.ActivityLog.add("Search \"$query\": not in storage any more: " + unseen.joinToString { "${it[2]} CP${it[3]}" })
+    }
     private var session: Session? = null
 
     fun onSearch(db: SQLiteDatabase, query: String, results: Int, cps: List<Int>, now: Long) {

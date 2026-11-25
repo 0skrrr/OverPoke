@@ -30,7 +30,7 @@ class DebugScanActivity : Activity() {
                     // Pre-recorded OCR text of a tracker screen ("<label>__name.txt").
                     val label = f.name.substringBefore("__")
                     val facts = org.json.JSONArray(NativeCore.scanFacts(label, f.readText()))
-                    Log.i("OverPokeScan", "${f.name}: ${FactsStore.save(this, facts)} facts " + facts.toString().take(300))
+                    Log.i("OverPokeScan", "${f.name}: ${FactsStore.save(this, facts)} facts " + facts.toString().take(4000))
                     return@forEach
                 }
                 if (f.name.endsWith(".txt")) {
@@ -67,7 +67,7 @@ class DebugScanActivity : Activity() {
                         val tier = NativeCore.gymTier(lines, px, scaled.width, scaled.height, scaled.rowBytes, 4)
                         for (i in 0 until facts.length()) facts.getJSONObject(i).takeIf { it.getString("kind") == "gymBadge" }?.put("tier", tier)
                     }
-                    summary = "$label: ${FactsStore.save(this, facts)} facts " + facts.toString().take(300)
+                    summary = "$label: ${FactsStore.save(this, facts)} facts " + facts.toString().take(4000)
                 } else {
                     val px = java.nio.ByteBuffer.allocateDirect(scaled.byteCount).also { scaled.copyPixelsToBuffer(it) }
                     val json = NativeCore.scanScreen(lines, px, scaled.width, scaled.height, scaled.rowBytes, 4, lastSpecies)

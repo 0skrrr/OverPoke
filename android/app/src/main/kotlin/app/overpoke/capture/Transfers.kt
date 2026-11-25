@@ -13,8 +13,12 @@ object Transfers {
         // Multi-select storage: which cards are selected (card tint).
         if (list.any { it.getString("kind") == "selectMode" }) {
             val sel = org.json.JSONArray(NativeCore.gridSelection(text, buf, w, h, rowStride, pixelStride))
-            val byCp = (0 until sel.length()).map { sel.getJSONArray(it) }.map { it.getInt(0) to it.getBoolean(1) }.toMutableList()
+            val entries = (0 until sel.length()).map { sel.getJSONArray(it) }
+            val byCp = entries.filter { it.isNull(2) }.map { it.getInt(0) to it.getBoolean(1) }.toMutableList()
+            val byName = entries.filter { !it.isNull(2) }.associate { it.getString(2) to it.getBoolean(1) }
             for (f in list.filter { it.getString("kind") == "gridCard" }) {
+                // A card whose CP scrolled off the top is known by its OverPoke name.
+                if (f.getInt("cp") == 0) { byName[f.getString("name")]?.let { f.put("selected", it) }; continue }
                 val k = byCp.indexOfFirst { it.first == f.getInt("cp") }
                 if (k >= 0) f.put("selected", byCp.removeAt(k).second)
             }
