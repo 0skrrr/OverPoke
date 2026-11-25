@@ -121,6 +121,15 @@ object PokemonStore {
                         arrayOf(scan.getInt("cp").toString(), w, height, height),
                     ).use { c -> if (c.moveToFirst()) c.getLong(0) to c.getInt(1) else null }
                 }
+                // A Pokémon named by the user (not an OverPoke name) that was marked transferred by
+                // mistake: the same species, name and CP (and weight, if both known) brings it back.
+                ?: scan.str("nickname")?.takeIf { scannedOid == null && !scan.isNull("cp") && scan.getInt("cp") > 0 }?.let { nick ->
+                    db.rawQuery(
+                        """SELECT id, cp FROM pokemon WHERE species_id = ? AND nickname = ? AND cp = ? AND gone_at IS NOT NULL
+                             AND (weight IS NULL OR ? = '' OR weight = ?) ORDER BY gone_at DESC LIMIT 1""",
+                        arrayOf(species, nick, scan.getInt("cp").toString(), weight ?: "", weight ?: ""),
+                    ).use { c -> if (c.moveToFirst()) c.getLong(0) to c.getInt(1) else null }
+                }
 
             // A species read with its types hidden never replaces one read with them visible, and
             // a page that doesn't show all its types never changes a Pokémon into another species.
