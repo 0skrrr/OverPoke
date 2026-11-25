@@ -454,7 +454,7 @@ class CaptureService : Service() {
         private const val NAME_NOTIFICATION_ID = 2
         private const val NAMES_CHANNEL = "names"
         private const val ACTIVE_INTERVAL_MS = 250L
-        private const val IDLE_INTERVAL_MS = 2000L
+        private const val IDLE_INTERVAL_MS = 800L
         private const val UNKNOWN_SAVE_GAP_MS = 5000L
         private const val AUDIT_INTERVAL_MS = 2000L
         private const val DETAIL = "pokemon_detail"
@@ -467,8 +467,8 @@ class CaptureService : Service() {
         )
         private val ROCKET_LABELS = setOf("rocket_battle", "rocket_vs", "rocket_leader", "rocket_summary")
         private const val ROCKET_WINDOW_MS = 3 * 60 * 1000L
-        private const val SETTLE_MS = 1200L
-        private const val MIN_SCAN_GAP_MS = 1500L
+        private const val SETTLE_MS = 600L
+        private const val MIN_SCAN_GAP_MS = 700L
         private val SCAN_LABELS = setOf(
             DETAIL, APPRAISAL, ENCOUNTER, "weather", "tags", "friends_list", "friend_profile", "gift_open", "items", "eggs",
             "egg_detail", "profile_me", "storage_grid", "storage_search", "tag_assign",

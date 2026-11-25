@@ -34,6 +34,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
         if (oldVersion < 5) exec(db, MIGRATION_5)
         if (oldVersion < 6) exec(db, MIGRATION_6)
         if (oldVersion < 7) exec(db, MIGRATION_7)
+        if (oldVersion < 8) exec(db, MIGRATION_8)
     }
 
     private fun exec(db: SQLiteDatabase, sql: String) =
@@ -48,7 +49,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
     }
 
     companion object {
-        private const val VERSION = 7
+        private const val VERSION = 8
 
         /** v2: detail-page scans — fingerprint (weight/height) and IV ambiguity. */
         private val MIGRATION_2 = """
@@ -92,6 +93,13 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
                 pos INTEGER,
                 last_seen INTEGER
             )
+        """.trimIndent()
+
+        /** v8: the user's own profile was once read as a friend named "ME" (its tab label). */
+        private val MIGRATION_8 = """
+            DELETE FROM gift WHERE friend_id IN (SELECT id FROM friend WHERE trainer_name = 'ME');
+            DELETE FROM friend WHERE trainer_name = 'ME';
+            DELETE FROM trainer_stat WHERE key LIKE 'friend:ME:%'
         """.trimIndent()
 
         @Volatile private var instance: Db? = null

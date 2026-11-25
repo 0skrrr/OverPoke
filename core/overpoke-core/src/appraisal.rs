@@ -154,3 +154,47 @@ mod tests {
         assert_eq!(read_bar(&buf, w, h, w * 4, 4, &label), Some(10));
     }
 }
+
+/// The favourite ★ at the top right of a detail page, next to the CP: `Some(true)` when it is
+/// filled (yellow), `Some(false)` when only the white outline is there, `None` when it can't be
+/// told (no CP on screen, a pop-up over it…). Measured on real frames: an unfilled star has 0%
+/// yellow pixels on every background (sand, sky, water) and a 9–17% white outline.
+pub fn read_favorite(buf: &[u8], width: usize, height: usize, stride: usize, ps: usize, lines: &[Line]) -> Option<bool> {
+    if buf.len() < height * stride || ps < 3 {
+        return None;
+    }
+    let cp = lines.iter().find(|l| {
+        l.t < 0.2 && {
+            let c: String = l.text.to_uppercase().chars().filter(|c| !c.is_whitespace()).collect();
+            c.starts_with("CP") && c[2..].chars().next().is_some_and(|d| d.is_ascii_digit())
+        }
+    })?;
+    let cy = (cp.cy() * height as f32) as isize;
+    let half = (0.04 * width as f32) as isize;
+    let (x0, x1) = ((0.862 * width as f32) as usize, (0.934 * width as f32) as usize);
+    let (y0, y1) = ((cy - half).max(0) as usize, ((cy + half) as usize).min(height - 1));
+    let (mut yellow, mut white, mut total) = (0u32, 0u32, 0u32);
+    for y in y0..=y1 {
+        for x in x0..x1.min(width) {
+            let i = y * stride + x * ps;
+            let (r, g, b) = (buf[i] as i32, buf[i + 1] as i32, buf[i + 2] as i32);
+            total += 1;
+            if r > 200 && g > 140 && b < 110 && r - b > 110 {
+                yellow += 1;
+            } else if r > 215 && g > 215 && b > 215 {
+                white += 1;
+            }
+        }
+    }
+    if total == 0 {
+        return None;
+    }
+    let (y, w) = (yellow as f32 / total as f32, white as f32 / total as f32);
+    if y >= 0.08 && y + w >= 0.12 {
+        Some(true)
+    } else if y < 0.02 && w >= 0.05 {
+        Some(false)
+    } else {
+        None
+    }
+}

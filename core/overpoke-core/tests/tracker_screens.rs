@@ -159,3 +159,11 @@ fn keyword_search_is_not_a_tag() {
     let f = read("storage_grid", &parse_lines(ocr));
     assert!(f.contains(&Fact::StorageSearch { query: "legendary".into(), results: 40 }), "{f:?}");
 }
+
+#[test]
+fn own_profile_is_never_a_friend() {
+    let ocr = "0.1511 0.0494 0.2122 0.0654\tME\n0.4210 0.0490 0.5790 0.0658\tFRIENDS\n0.7265 0.0477 0.8683 0.0657\tSOCIAL\n0.0611 0.1323 0.3762 0.1541\tTrainerOne\n0.0643 0.1625 0.3055 0.1788\t& Open Gifts!!\n";
+    let l = parse_lines(ocr);
+    assert!(read("friend_profile", &l).iter().all(|f| !matches!(f, Fact::FriendProfile { .. })));
+    assert!(read("profile_me", &l).contains(&Fact::TrainerStat { key: "name".into(), value: "TrainerOne".into() }));
+}

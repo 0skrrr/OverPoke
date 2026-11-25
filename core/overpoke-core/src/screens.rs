@@ -194,7 +194,17 @@ fn strip_quotes(s: &str) -> Option<String> {
     Some(t)
 }
 
+/// The ME / FRIENDS / SOCIAL tab bar only exists on the user's own profile and the friends list.
+fn has_profile_tabs(lines: &[Line]) -> bool {
+    let tab = |t: &str| lines.iter().any(|l| l.t < 0.08 && up(&l.text).trim() == t);
+    tab("ME") && tab("SOCIAL")
+}
+
 pub fn friend_profile(lines: &[Line]) -> Vec<Fact> {
+    // The user's own profile looks similar but has the tab bar: never save it as a friend.
+    if has_profile_tabs(lines) {
+        return vec![];
+    }
     let top: Vec<&Line> = {
         let mut v: Vec<&Line> = lines.iter().filter(|l| l.t > 0.04 && l.t < 0.2 && l.l < 0.2).collect();
         v.sort_by(|a, b| a.t.total_cmp(&b.t));
@@ -288,6 +298,13 @@ pub fn egg_detail(lines: &[Line]) -> Vec<Fact> {
 
 pub fn profile_me(lines: &[Line]) -> Vec<Fact> {
     let mut out = Vec::new();
+    // The trainer name, just below the tab bar (so the app can tell the user apart from friends).
+    if has_profile_tabs(lines) {
+        let name = lines.iter().filter(|l| l.t > 0.1 && l.t < 0.2 && l.l < 0.2).min_by(|a, b| a.t.total_cmp(&b.t));
+        if let Some(n) = name.filter(|n| n.text.trim().chars().all(|c| c.is_ascii_alphanumeric()) && n.text.trim().len() >= 3) {
+            out.push(Fact::TrainerStat { key: "name".into(), value: n.text.trim().to_string() });
+        }
+    }
     for (label, key) in [
         ("Distance Walked", "distance"),
         ("Pokémon Caught", "caught"),

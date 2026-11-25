@@ -25,11 +25,17 @@ object FactsStore {
                 val f = facts.getJSONObject(i)
                 when (f.getString("kind")) {
                     "counter" -> counter(db, f.getString("key"), f.getInt("value"), f.optIntOrNull("max"), now)
-                    "tag" -> counter(db, "tag:" + TagSync.canonical(db, f.getString("tag")), f.getInt("count"), null, now)
+                    "tag" -> f.getString("tag").let { t ->
+                        counter(db, if (TagSync.isFavorites(t)) "favorites" else "tag:" + TagSync.canonical(db, t), f.getInt("count"), null, now)
+                    }
                     "tagList" -> f.getJSONArray("tags").let { t -> TagSync.onTagList(db, List(t.length()) { t.getString(it) }, f.optBoolean("sheet"), now) }
-                    "stat" -> db.insertWithOnConflict("trainer_stat", null, ContentValues().apply {
-                        put("key", f.getString("key")); put("value", f.getString("value")); put("at", now)
-                    }, SQLiteDatabase.CONFLICT_REPLACE)
+                    "stat" -> {
+                        db.insertWithOnConflict("trainer_stat", null, ContentValues().apply {
+                            put("key", f.getString("key")); put("value", f.getString("value")); put("at", now)
+                        }, SQLiteDatabase.CONFLICT_REPLACE)
+                        // The user's own name: they're not their own friend.
+                        if (f.getString("key") == "name") notAFriend(db, f.getString("value"))
+                    }
                     "item" -> db.insertWithOnConflict("item_count", null, ContentValues().apply {
                         // One snapshot per minute is plenty for usage graphs.
                         put("at", now / 60_000 * 60_000); put("item", f.getString("name")); put("count", f.getInt("count"))
@@ -60,6 +66,12 @@ object FactsStore {
             db.endTransaction()
         }
         return facts.length()
+    }
+
+    private fun notAFriend(db: SQLiteDatabase, name: String) {
+        val n = db.delete("friend", "trainer_name = ?", arrayOf(name))
+        db.delete("trainer_stat", "key LIKE ?", arrayOf("friend:$name:%"))
+        if (n > 0) app.overpoke.capture.ActivityLog.add("Removed $name from friends (that's you)")
     }
 
     private fun counter(db: SQLiteDatabase, key: String, value: Int, max: Int?, now: Long) {

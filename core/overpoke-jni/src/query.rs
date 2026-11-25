@@ -161,7 +161,8 @@ pub fn scan_screen(ocr: &str, px: Option<Pixels>) -> String {
     let Some(g) = gd() else { return "null".into() };
     let lines = detail::parse_lines(ocr);
     let caught = appraisal::read_caught(&lines);
-    let bars = px.and_then(|p| appraisal::read_bars(p.buf, p.width, p.height, p.stride, p.pixel_stride, &lines));
+    let bars = px.as_ref().and_then(|p| appraisal::read_bars(p.buf, p.width, p.height, p.stride, p.pixel_stride, &lines));
+    let favorite = px.as_ref().and_then(|p| appraisal::read_favorite(p.buf, p.width, p.height, p.stride, p.pixel_stride, &lines));
     let hint = caught.as_ref().map(|c| c.species.as_str());
     // An OverPoke nickname carries the ID and exact IVs (verified by its check character).
     let named = detail::read_page(&lines).name.as_deref().and_then(overpoke_core::naming::parse);
@@ -189,7 +190,7 @@ pub fn scan_screen(ocr: &str, px: Option<Pixels>) -> String {
         "speciesId": s.species.id, "speciesName": s.species.name, "dex": s.species.dex,
         "nickname": nickname, "cp": p.cp, "hp": p.hp, "hpMax": p.hp_max,
         "weight": p.weight, "height": p.height, "lucky": p.lucky, "shadow": s.shadow, "purified": s.purified,
-        "tags": p.tags, "tagsRead": p.tags_read, "moves": s.moves, "stardustCost": p.stardust_cost,
+        "tags": p.tags, "tagsRead": p.tags_read, "favorite": favorite, "moves": s.moves, "stardustCost": p.stardust_cost,
         "candidates": c.len(),
         "ivs": c.iter().take(10).map(|x| json!({ "level": ivcalc::level_of(x.level_idx), "iv": [x.iv.atk, x.iv.def, x.iv.sta], "percent": x.iv.percent() })).collect::<Vec<_>>(),
         "minPercent": pct.iter().copied().fold(f32::MAX, f32::min),

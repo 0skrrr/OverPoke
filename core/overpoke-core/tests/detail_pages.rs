@@ -145,3 +145,20 @@ fn scrolled_staryu_candy_near_top() {
     assert!(s.consistent);
     assert_eq!(s.moves, vec!["Water Gun", "Bubble Beam"]);
 }
+
+/// Favourite ★ from pixels: real unfilled stars on sand (Groudon) and water (Staryu), and the
+/// Groudon frame with a filled star drawn in.
+#[test]
+fn favourite_star() {
+    use overpoke_core::appraisal::read_favorite;
+    let dir = env!("CARGO_MANIFEST_DIR");
+    let check = |file: &str, cp_line: &str| {
+        let img = image::open(format!("{dir}/tests/fixtures/{file}.png")).unwrap().to_rgba8();
+        let (w, h) = img.dimensions();
+        read_favorite(img.as_raw(), w as usize, h as usize, w as usize * 4, 4, &parse_lines(cp_line))
+    };
+    assert_eq!(check("fav_no_groudon", "0.3385 0.0549 0.5975 0.0860\tCP2336\n"), Some(false));
+    assert_eq!(check("fav_no_staryu", "0.3607 0.0541 0.5725 0.0860\tCP103\n"), Some(false));
+    assert_eq!(check("fav_yes_groudon", "0.3385 0.0549 0.5975 0.0860\tCP2336\n"), Some(true));
+    assert_eq!(check("fav_no_groudon", "0.1 0.9 0.3 0.95\tGROUDON CANDY\n"), None);
+}

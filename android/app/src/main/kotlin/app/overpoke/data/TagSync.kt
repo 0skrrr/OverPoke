@@ -10,7 +10,8 @@ import app.overpoke.capture.ActivityLog
  * - Tag lists (the Tags tab, the "TAG 1 POKÉMON" sheet) show the user's tags in their own fixed
  *   order. When two tags that used to have another tag between them are now neighbours, that
  *   tag was deleted, or renamed when a new name sits exactly in its slot. Confirmed on a second
- *   visit, because one misread line must never delete a tag.
+ *   visit, because one misread line must never delete a tag. Both lists scroll (the sheet shows
+ *   ~10 tags), so a tag that is simply not visible is never treated as gone.
  * - A storage search for a tag shows how many Pokémon have it. Cards shown get the tag; once
  *   every result has been identified, Pokémon OverPoke thought had the tag but weren't shown
  *   lost it. A search with 0 results means nobody has it any more.
@@ -44,8 +45,12 @@ object TagSync {
         val key = Fuzzy.norm(name)
         if (key.isEmpty()) return null
         known.firstOrNull { Fuzzy.norm(it) == key }?.let { return it }
-        if (key.length < 3) return null
+        // One wrong letter is tolerated on longer names only, and never in digits: "XXS"/"XXL"
+        // and "LVL 1"/"LVL 2" are different tags.
+        if (key.length < 5) return null
+        val digits = key.filter { it.isDigit() }
         return known
+            .filter { Fuzzy.norm(it).filter { c -> c.isDigit() } == digits }
             .map { it to Fuzzy.distance(key, Fuzzy.norm(it), 1) }
             .filter { it.second <= 1 }
             .minByOrNull { it.second }?.first
@@ -53,18 +58,9 @@ object TagSync {
 
     fun canonical(db: SQLiteDatabase, name: String): String = match(db, name.trim()) ?: name.trim()
 
-    private fun listed(db: SQLiteDatabase): List<String> =
-        db.rawQuery("SELECT tag FROM tag_list", null).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
-
-    /**
-     * A chip read on a detail page, as a user tag: once the tag list is known, only names in it
-     * count (badges like "Mega" or misreads aren't tags). A tag can only be added through the
-     * tag sheet, which lists every tag, so a new tag is always known before it shows up here.
-     */
-    fun detailTag(db: SQLiteDatabase, name: String): String? {
-        val list = listed(db)
-        return if (list.isEmpty()) canonical(db, name) else match(db, name.trim(), list)
-    }
+    /** "Favorites" sits in the Tags tab like a tag, but it is the ★ toggle (the `favorite` column). */
+    fun isFavorites(name: String) = Fuzzy.norm(name.trim().removePrefix("#")) in setOf("favorites", "favourites", "favorite", "favourite")
+    const val FAVORITES = "★"
 
     // ---- tag lists ----
 
@@ -72,7 +68,7 @@ object TagSync {
         if (now - lastListAt > NEW_VISIT_MS) visit++
         lastListAt = now
         val known = knownTags(db)
-        val visible = raw.map { match(db, it, known) ?: it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val visible = raw.filterNot(::isFavorites).map { match(db, it, known) ?: it.trim() }.filter { it.isNotEmpty() }.distinct()
         if (visible.isEmpty()) return
         visible.forEach { pending.remove(it) }
 
@@ -124,25 +120,6 @@ object TagSync {
             }, SQLiteDatabase.CONFLICT_IGNORE)
             db.update("tag_list", ContentValues().apply { put("pos", i); if (t in visible) put("last_seen", now) }, "tag = ?", arrayOf(t))
         }
-        if (sheet) cleanUp(db, order)
-    }
-
-    /** Saved tags that aren't in the tag list: fix near-misses, drop badges and misreads. */
-    private fun cleanUp(db: SQLiteDatabase, list: List<String>) {
-        val stray = db.rawQuery("SELECT DISTINCT tag FROM pokemon_tag", null)
-            .use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
-            .filter { it !in list }
-        for (t in stray) {
-            val to = match(db, t, list)
-            if (to != null) {
-                db.execSQL("UPDATE OR IGNORE pokemon_tag SET tag = ? WHERE tag = ?", arrayOf(to, t))
-                db.delete("pokemon_tag", "tag = ?", arrayOf(t))
-                ActivityLog.add("Tag \"$t\" was a misreading of \"$to\": fixed")
-            } else {
-                val n = db.delete("pokemon_tag", "tag = ?", arrayOf(t))
-                ActivityLog.add("\"$t\" isn't one of your tags (a badge or misreading): removed from $n Pokémon")
-            }
-        }
     }
 
     private enum class Outcome { Pending, Deleted, Renamed }
@@ -190,12 +167,15 @@ object TagSync {
      */
     fun searchedTag(db: SQLiteDatabase, query: String): String? {
         val q = query.trim()
+        // "favorite" is also one of the game's own search keywords: same filter.
+        if (isFavorites(q)) return FAVORITES
         if (!q.startsWith("#") || q.drop(1).any { it in "#&,;:!|" }) return null
         return match(db, q.drop(1).trim())
     }
 
     /** `cards`: rows identified for the cards visible right now. */
     fun onSearch(db: SQLiteDatabase, tag: String, results: Int, cards: List<Long>, now: Long) {
+        if (tag == FAVORITES) return onFavorites(db, results, cards, now)
         db.insertWithOnConflict("counter", null, ContentValues().apply {
             put("key", "tag:$tag"); put("value", results); put("at", now)
         }, SQLiteDatabase.CONFLICT_REPLACE)
@@ -229,6 +209,24 @@ object TagSync {
         } else if (!s.warned && ours.size > results) {
             s.warned = true
             ActivityLog.add("Tag \"$tag\": the game shows $results, OverPoke had ${ours.size}. Scroll through the results so OverPoke can see which lost it")
+        }
+    }
+
+    /** The storage filtered to favourites: same logic as a tag search, on the `favorite` column. */
+    private fun onFavorites(db: SQLiteDatabase, results: Int, cards: List<Long>, now: Long) {
+        db.insertWithOnConflict("counter", null, ContentValues().apply {
+            put("key", "favorites"); put("value", results); put("at", now)
+        }, SQLiteDatabase.CONFLICT_REPLACE)
+        val s = search?.takeIf { it.tag == FAVORITES && now - it.at < SESSION_MS } ?: Search(FAVORITES, now).also { search = it }
+        s.at = now
+        s.seen += cards
+        var added = 0
+        for (id in cards) added += db.update("pokemon", ContentValues().apply { put("favorite", 1) }, "id = ? AND favorite = 0", arrayOf(id.toString()))
+        if (added > 0) ActivityLog.add("★ $added Pokémon marked favourite (shown in the favourites search)")
+        if (results == 0 || s.seen.size >= results) {
+            val keep = s.seen.joinToString(",").ifEmpty { "-1" }
+            val n = db.update("pokemon", ContentValues().apply { put("favorite", 0) }, "favorite = 1 AND gone_at IS NULL AND id NOT IN ($keep)", null)
+            if (n > 0) ActivityLog.add("★ $n Pokémon are no longer favourites")
         }
     }
 }

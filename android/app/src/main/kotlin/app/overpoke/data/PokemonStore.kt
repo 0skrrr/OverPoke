@@ -47,6 +47,8 @@ object PokemonStore {
             put("cp", scan.optInt("cp"))
             if (!scan.isNull("hpMax")) put("hp", scan.getInt("hpMax"))
             put("lucky", scan.optBoolean("lucky"))
+            // ★ read from pixels; null = couldn't tell (keep what's known).
+            if (scan.has("favorite") && !scan.isNull("favorite")) put("favorite", scan.getBoolean("favorite"))
             put("shadow", scan.optBoolean("shadow"))
             put("purified", scan.optBoolean("purified"))
             // Never overwrite a known fingerprint with "unknown" (e.g. appraisal panel covers it).
@@ -104,7 +106,7 @@ object PokemonStore {
             }
             // The tag band was on screen: it's the full set, so tags no longer shown were removed.
             if (scan.optBoolean("tagsRead", true)) {
-                val tags = scan.getJSONArray("tags").let { t -> List(t.length()) { TagSync.detailTag(db, t.getString(it)) } }.filterNotNull().distinct()
+                val tags = scan.getJSONArray("tags").let { t -> List(t.length()) { TagSync.canonical(db, t.getString(it)) } }.distinct()
                 val before = db.rawQuery("SELECT tag FROM pokemon_tag WHERE pokemon_id = ?", arrayOf(id.toString()))
                     .use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
                 db.delete("pokemon_tag", "pokemon_id = ?", arrayOf(id.toString()))
