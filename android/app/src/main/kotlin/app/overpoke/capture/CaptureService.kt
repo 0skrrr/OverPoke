@@ -156,7 +156,10 @@ class CaptureService : Service() {
 
             val label = res.labelName
             if (label in ROCKET_LABELS) lastRocketSeen = now
-            if (res.known && label !in DETAIL_FAMILY) current = null
+            // Forget the current Pokémon only when really leaving its page (a mislabelled frame of
+            // the same page, e.g. "egg_detail", must not wipe it), or after 5 minutes.
+            if (res.known && label in LEAVE_LABELS) current = null
+            current?.let { if (SystemClock.uptimeMillis() - it.at > 5 * 60_000) current = null }
             // Screens worth reading: scan once each time one settles (new Pokémon, swipe,
             // scroll, power-up…), never per frame.
             if (label in SCAN_LABELS) {
@@ -238,30 +241,51 @@ class CaptureService : Service() {
     private data class Current(val rowId: Long, val speciesId: String, val speciesName: String, val summary: String, val at: Long)
     @Volatile private var current: Current? = null
 
+    private fun speciesName(id: String) =
+        runCatching { org.json.JSONObject(NativeCore.speciesDetail(id)).getString("name") }.getOrDefault(id)
+
+    private fun remember(rowId: Long, speciesId: String, how: String) {
+        val name = speciesName(speciesId)
+        PokemonStore.touch(this, rowId)
+        current = Current(rowId, speciesId, name, "$name  ✓ $how", SystemClock.uptimeMillis())
+    }
+
+    /**
+     * The page couldn't be read in full (scrolled, or a number misread). Identify the Pokémon by,
+     * in order: an OverPoke name anywhere on screen, the remembered Pokémon, or candy + exact
+     * weight/height matching one saved Pokémon. Then save what's visible (moves, catch info).
+     */
     private fun scrolledSummary(lines: String): String {
-        // An OverPoke name anywhere on screen identifies the Pokémon by itself.
         val names = org.json.JSONArray(NativeCore.findNames(lines))
         if (names.length() > 0) {
             val oid = names.getJSONObject(0).getInt("oid")
-            val row = PokemonStore.findByOid(this, oid)
-            if (row != null) {
-                val (rowId, speciesId, label) = row
-                PokemonStore.touch(this, rowId)
-                current = Current(rowId, speciesId, label, "$label  ✓ named", SystemClock.uptimeMillis())
-            } else {
-                ActivityLog.add("name with ID $oid on screen, but no saved Pokémon has that ID")
-            }
+            PokemonStore.findByOid(this, oid)?.let { (rowId, sp) -> remember(rowId, sp, "named") }
+                ?: ActivityLog.add("name with ID $oid on screen, but no saved Pokémon has that ID")
         }
-        val c = current ?: return "● couldn't read this Pokémon"
-        val s = org.json.JSONObject(NativeCore.scanScrolled(lines, c.speciesId).takeIf { it != "null" } ?: return "● ${c.summary}")
-        if (!s.getBoolean("consistent")) return "● couldn't read this Pokémon"
+        var c = current
+        var s: org.json.JSONObject? = c?.let { NativeCore.scanScrolled(lines, it.speciesId) }
+            ?.takeIf { it != "null" }?.let { org.json.JSONObject(it) }
+        if (c == null || s == null || !s.getBoolean("consistent")) {
+            val p = org.json.JSONObject(NativeCore.identifyPartial(lines))
+            val sp = p.getJSONArray("species").let { a -> List(a.length()) { a.getString(it) } }
+            val w = if (p.isNull("weight")) null else p.getString("weight")
+            val h = if (p.isNull("height")) null else p.getString("height")
+            val found = if (w != null && h != null) PokemonStore.findByFingerprint(this, sp, w, h) else null
+            if (found == null) return "● couldn't read this Pokémon"
+            remember(found.first, found.second, "recognised")
+            c = current!!
+            s = org.json.JSONObject(NativeCore.scanScrolled(lines, c.speciesId).takeIf { it != "null" } ?: return "● ${c.summary}")
+            if (!s.getBoolean("consistent")) return "● couldn't read this Pokémon"
+        }
+        val cur = c ?: return "● couldn't read this Pokémon"
+        val sc = s ?: return "● ${cur.summary}"
         val parts = buildList {
-            if (s.getJSONArray("moves").length() > 0) add("moves")
-            if (!s.isNull("caughtPlace") || !s.isNull("caughtDate")) add("catch info")
+            if (sc.getJSONArray("moves").length() > 0) add("moves")
+            if (!sc.isNull("caughtPlace") || !sc.isNull("caughtDate")) add("catch info")
         }
-        if (parts.isEmpty()) return "● ${c.summary}"
-        PokemonStore.saveScrolled(this, c.rowId, s)
-        return "● ${c.summary}  ✓ ${parts.joinToString(" + ")} saved"
+        if (parts.isEmpty()) return "● ${cur.summary}"
+        PokemonStore.saveScrolled(this, cur.rowId, sc)
+        return "● ${cur.summary}  ✓ ${parts.joinToString(" + ")} saved"
     }
 
     private fun copyToClipboard(text: String): Boolean = try {
@@ -427,8 +451,11 @@ class CaptureService : Service() {
         private const val DETAIL = "pokemon_detail"
         private const val APPRAISAL = "appraisal"
         private const val ENCOUNTER = "encounter"
-        /** Screens that belong to one Pokémon's detail page (memory survives them). */
-        private val DETAIL_FAMILY = setOf(DETAIL, APPRAISAL, "side_menu", "nickname_dialog", "pokemon_menu", "loading", "dialog")
+        /** Screens that mean the user has left the Pokémon's detail page. */
+        private val LEAVE_LABELS = setOf(
+            "storage_grid", "storage_search", "tags", "map", "main_menu", "encounter", "encounter_items",
+            "catch_throw", "catch_summary", "shop", "friends_list", "profile_me", "items", "eggs", "nearby_raids",
+        )
         private val ROCKET_LABELS = setOf("rocket_battle", "rocket_vs", "rocket_leader", "rocket_summary")
         private const val ROCKET_WINDOW_MS = 3 * 60 * 1000L
         private const val SETTLE_MS = 1200L

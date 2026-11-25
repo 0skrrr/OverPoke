@@ -191,7 +191,9 @@ pub fn read_page(lines: &[Line]) -> DetailPage {
 
     // Candy: lower half; "X CANDY" on one line or "X" above "CANDY". The column moves when the
     // page has a mega-energy counter, so match by text rather than position.
-    let mid = |l: &&Line| l.t > 0.5 && l.cx() > 0.3;
+    // Below the top ~22% (where "+3 CANDY" fly-ins appear after a catch); on a scrolled page the
+    // candy row moves up to ~30%.
+    let mid = |l: &&Line| l.t > 0.22 && l.cx() > 0.3;
     for l in lines.iter().filter(mid) {
         let u = l.upper();
         if let Some(name) = u.strip_suffix(" CANDY") {
@@ -199,7 +201,14 @@ pub fn read_page(lines: &[Line]) -> DetailPage {
             break;
         }
         if u == "CANDY" {
-            if let Some(above) = lines.iter().filter(mid).filter(|a| a.b <= l.t + 0.005 && a.b > l.t - 0.03).last() {
+            // The species word directly above "CANDY" in the same column (not the count next to it).
+            if let Some(above) = lines
+                .iter()
+                .filter(mid)
+                .filter(|a| a.b <= l.t + 0.006 && a.b > l.t - 0.03 && (a.cx() - l.cx()).abs() < 0.1)
+                .filter(|a| a.text.chars().any(|c| c.is_alphabetic()))
+                .max_by(|x, y| x.b.total_cmp(&y.b))
+            {
                 p.candy = Some(above.upper().trim().to_string());
                 break;
             }

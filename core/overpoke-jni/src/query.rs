@@ -407,3 +407,40 @@ mod names_tests {
         assert_eq!(v[0]["iv"], serde_json::json!([13, 13, 15]));
     }
 }
+
+/// What a partly visible detail page says about identity: species consistent with the visible
+/// candy/types (all forms), plus weight/height if visible. JSON {species: [...], weight, height}.
+pub fn identify_partial(ocr: &str) -> String {
+    let Some(g) = gd() else { return "null".into() };
+    let lines = overpoke_core::detail::parse_lines(ocr);
+    let p = overpoke_core::detail::read_page(&lines);
+    let Some(candy) = p.candy.as_deref() else { return json!({ "species": [], "weight": p.weight, "height": p.height }).to_string() };
+    let family = format!("FAMILY_{}", candy.replace(['.', '\''], "").replace([' ', '-'], "_"));
+    let mut sp: Vec<&overpoke_core::gamedata::Species> = g.species.iter().filter(|s| s.family == family).collect();
+    if sp.is_empty() {
+        sp = g.species_by_name(candy);
+    }
+    if !p.types.is_empty() {
+        let mut want = p.types.clone();
+        want.sort();
+        sp.retain(|s| {
+            let mut have: Vec<u8> = s.types.iter().copied().filter(|t| *t != types::NONE).collect();
+            have.sort();
+            have == want
+        });
+    }
+    let ids: Vec<&str> = sp.iter().map(|s| s.id.as_str()).collect();
+    json!({ "species": ids, "weight": p.weight, "height": p.height }).to_string()
+}
+
+#[cfg(test)]
+mod partial_tests {
+    #[test]
+    fn identifies_scrolled_zangoose_by_candy_and_size() {
+        let ocr = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../overpoke-core/tests/fixtures/detail_scrolled_zangoose.txt")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&super::identify_partial(&ocr)).unwrap();
+        assert!(v["species"].as_array().unwrap().iter().any(|s| s == "zangoose"), "{v}");
+        assert_eq!(v["weight"], "55.22");
+        assert_eq!(v["height"], "1.44");
+    }
+}

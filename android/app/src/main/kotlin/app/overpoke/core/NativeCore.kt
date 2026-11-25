@@ -34,6 +34,8 @@ object NativeCore {
     @JvmStatic external fun parseName(name: String): String
     /** OverPoke names visible anywhere in the OCR lines: JSON array of {oid, iv, purpose}. */
     @JvmStatic external fun findNames(ocr: String): String
+    /** Partly visible detail page: JSON {species: [ids consistent with candy/types], weight, height}. */
+    @JvmStatic external fun identifyPartial(ocr: String): String
     /** Scrolled detail page vs the remembered species: JSON {consistent, oid, moves, caught…} or "null". */
     @JvmStatic external fun scanScrolled(ocr: String, speciesId: String): String
     /** Best raid counters from my Pokémon: JSON array. tier 1/3/5, 6 = mega, 7 = legendary mega. */

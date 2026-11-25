@@ -244,3 +244,9 @@ pub extern "system" fn Java_app_overpoke_core_NativeCore_findNames(mut env: JNIE
     let ocr = arg(&mut env, &ocr);
     ret(&env, query::find_names(&ocr))
 }
+
+#[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_identifyPartial(mut env: JNIEnv, _c: JClass, ocr: JString) -> jstring {
+    let ocr = arg(&mut env, &ocr);
+    ret(&env, query::identify_partial(&ocr))
+}

@@ -85,6 +85,12 @@ object PokemonStore {
                     Fuzzy.findByNickname(db, nick, scan.optInt("cp"), unknownSpeciesOnly = true)?.let { it to scan.optInt("cp") }
                 }
 
+            // Exact IVs (appraisal / OverPoke name) are never replaced by a vaguer reading.
+            if (existing != null && !exact) {
+                val wasExact = db.rawQuery("SELECT iv_exact FROM pokemon WHERE id = ?", arrayOf(existing.first.toString()))
+                    .use { c -> c.moveToFirst() && c.getInt(0) == 1 }
+                if (wasExact) listOf("iv_exact", "iv_candidates", "iv_min_pct", "iv_max_pct", "level", "iv_atk", "iv_def", "iv_sta").forEach(cv::remove)
+            }
             val id = if (existing == null) {
                 cv.put("first_seen", now)
                 db.insertOrThrow("pokemon", null, cv).also { event(db, it, now, "first_seen", "CP ${scan.optInt("cp")}") }
@@ -140,11 +146,20 @@ object PokemonStore {
     }
 
     /** A saved Pokémon by its OverPoke ID: (row id, species id, display name for the bubble). */
-    fun findByOid(ctx: Context, oid: Int): Triple<Long, String, String>? =
+    fun findByOid(ctx: Context, oid: Int): Pair<Long, String>? =
         Db.get(ctx).readableDatabase.rawQuery(
-            "SELECT id, species_id, COALESCE(nickname, species_id) FROM pokemon WHERE oid = ? AND gone_at IS NULL",
-            arrayOf(oid.toString()),
-        ).use { c -> if (c.moveToFirst()) Triple(c.getLong(0), c.getString(1), c.getString(2)) else null }
+            "SELECT id, species_id FROM pokemon WHERE oid = ? AND gone_at IS NULL", arrayOf(oid.toString()),
+        ).use { c -> if (c.moveToFirst()) c.getLong(0) to c.getString(1) else null }
+
+    /** A saved Pokémon of one of these species with exactly this weight and height (unique per individual). */
+    fun findByFingerprint(ctx: Context, species: List<String>, weight: String, height: String): Pair<Long, String>? {
+        if (species.isEmpty()) return null
+        val marks = species.joinToString(",") { "?" }
+        return Db.get(ctx).readableDatabase.rawQuery(
+            "SELECT id, species_id FROM pokemon WHERE species_id IN ($marks) AND weight = ? AND height = ? AND gone_at IS NULL",
+            (species + listOf(weight, height)).toTypedArray(),
+        ).use { c -> if (c.count == 1 && c.moveToFirst()) c.getLong(0) to c.getString(1) else null }
+    }
 
     fun touch(ctx: Context, rowId: Long) {
         Db.get(ctx).writableDatabase.update("pokemon", ContentValues().apply { put("last_seen", System.currentTimeMillis()) }, "id = ?", arrayOf(rowId.toString()))
