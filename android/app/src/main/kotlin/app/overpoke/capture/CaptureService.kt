@@ -471,7 +471,7 @@ class CaptureService : Service() {
         private const val MIN_SCAN_GAP_MS = 1500L
         private val SCAN_LABELS = setOf(
             DETAIL, APPRAISAL, ENCOUNTER, "weather", "tags", "friends_list", "friend_profile", "gift_open", "items", "eggs",
-            "egg_detail", "profile_me", "storage_grid", "storage_search",
+            "egg_detail", "profile_me", "storage_grid", "storage_search", "tag_assign",
         )
 
         fun start(ctx: Context, resultCode: Int, data: Intent) {

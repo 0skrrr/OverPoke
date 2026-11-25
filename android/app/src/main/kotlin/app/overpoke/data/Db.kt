@@ -33,6 +33,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
         if (oldVersion < 4) exec(db, MIGRATION_4)
         if (oldVersion < 5) exec(db, MIGRATION_5)
         if (oldVersion < 6) exec(db, MIGRATION_6)
+        if (oldVersion < 7) exec(db, MIGRATION_7)
     }
 
     private fun exec(db: SQLiteDatabase, sql: String) =
@@ -47,7 +48,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
     }
 
     companion object {
-        private const val VERSION = 6
+        private const val VERSION = 7
 
         /** v2: detail-page scans — fingerprint (weight/height) and IV ambiguity. */
         private val MIGRATION_2 = """
@@ -82,6 +83,15 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
             ALTER TABLE pokemon ADD COLUMN great_rank INTEGER;
             ALTER TABLE pokemon ADD COLUMN ultra_rank INTEGER;
             ALTER TABLE pokemon ADD COLUMN flags INTEGER
+        """.trimIndent()
+
+        /** v7: the user's tags in the game's order (for noticing deleted or renamed tags). */
+        private val MIGRATION_7 = """
+            CREATE TABLE tag_list (
+                tag TEXT PRIMARY KEY,
+                pos INTEGER,
+                last_seen INTEGER
+            )
         """.trimIndent()
 
         @Volatile private var instance: Db? = null

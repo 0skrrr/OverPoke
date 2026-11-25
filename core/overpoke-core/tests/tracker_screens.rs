@@ -113,3 +113,49 @@ fn storage_grid_cards() {
     assert!(cards.contains(&(373, "Jigglypuff".into())));
     assert_eq!(cards.len(), 15);
 }
+
+#[test]
+fn tag_list_in_order() {
+    let f = facts("tags");
+    assert!(f.contains(&Fact::TagList { tags: vec!["Special Events".into(), "Dynamax".into(), "Legendary".into(), "Shiny".into()], sheet: false }), "{f:?}");
+}
+
+#[test]
+fn tag_assign_sheet_lists_every_tag() {
+    let f = facts("tag_assign");
+    let Some(Fact::TagList { tags, sheet: true }) = f.iter().find(|x| matches!(x, Fact::TagList { .. })) else { panic!("{f:?}") };
+    assert_eq!(tags.len(), 10, "{tags:?}");
+    assert_eq!(tags[0], "Special Events");
+    assert_eq!(tags[3], "Shiny");
+    assert_eq!(tags[9], "XXL");
+}
+
+#[test]
+fn tag_filtered_storage_reads_query_and_count() {
+    let p = format!("{}/tests/fixtures/screen_storage_grid.txt", env!("CARGO_MANIFEST_DIR"));
+    let f = read("storage_grid", &parse_lines(&std::fs::read_to_string(p).unwrap()));
+    assert!(f.contains(&Fact::StorageSearch { query: "#Mythical".into(), results: 11 }), "{f:?}");
+    // One CP is misread in this frame ("ç1369x"): 10 of the 11 cards are readable.
+    assert_eq!(f.iter().filter(|x| matches!(x, Fact::GridCard { .. })).count(), 10);
+}
+
+#[test]
+fn plain_storage_is_not_a_search() {
+    let p = format!("{}/tests/fixtures/screen_storage_recent.txt", env!("CARGO_MANIFEST_DIR"));
+    let f = read("storage_grid", &parse_lines(&std::fs::read_to_string(p).unwrap()));
+    assert!(!f.iter().any(|x| matches!(x, Fact::StorageSearch { .. })), "{f:?}");
+}
+
+#[test]
+fn typed_search_reads_search_bar() {
+    let ocr = "0.4019 0.0464 0.5981 0.0656\tPOKÉMON\n0.4276 0.0755 0.5692 0.0887\t(7)\n0.3812 0.1388 0.6187 0.1592\tQ #Legendary\n";
+    let f = read("storage_grid", &parse_lines(ocr));
+    assert!(f.contains(&Fact::StorageSearch { query: "#Legendary".into(), results: 7 }), "{f:?}");
+}
+
+#[test]
+fn keyword_search_is_not_a_tag() {
+    let ocr = "0.4019 0.0464 0.5981 0.0656\tPOKÉMON\n0.4276 0.0755 0.5692 0.0887\t(40)\n0.3812 0.1388 0.6187 0.1592\tQ legendary\n";
+    let f = read("storage_grid", &parse_lines(ocr));
+    assert!(f.contains(&Fact::StorageSearch { query: "legendary".into(), results: 40 }), "{f:?}");
+}

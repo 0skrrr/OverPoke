@@ -24,6 +24,13 @@ class DebugScanActivity : Activity() {
         Thread {
             val ocr = Ocr()
             dir.listFiles()?.sortedBy { it.name }?.forEach { f ->
+                if (f.name.endsWith(".txt") && "__" in f.name) {
+                    // Pre-recorded OCR text of a tracker screen ("<label>__name.txt").
+                    val label = f.name.substringBefore("__")
+                    val facts = org.json.JSONArray(NativeCore.scanFacts(label, f.readText()))
+                    Log.i("OverPokeScan", "${f.name}: ${FactsStore.save(this, facts)} facts " + facts.toString().take(300))
+                    return@forEach
+                }
                 if (f.name.endsWith(".txt")) {
                     // Pre-recorded OCR text of a detail page (tests/fixtures): parse + save only.
                     val json = NativeCore.scanDetail(f.readText())

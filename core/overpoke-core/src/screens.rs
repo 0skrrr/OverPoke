@@ -25,6 +25,14 @@ pub enum Fact {
     GridCard { cp: u32, name: String },
     /// Weather screen: condition and the types it boosts.
     Weather { condition: String, boosted: Vec<String> },
+    /// Storage filtered by a search (typed, or a tag tapped on the Tags tab) and how many
+    /// Pokémon match. A tag search starts with `#` (a tag tapped on the Tags tab gets one too);
+    /// without it the text is one of the game's own keywords ("legendary" ≠ the tag "#Legendary").
+    StorageSearch { query: String, results: u32 },
+    /// Tag names in the order the game lists them (the user's own order), top to bottom, as far
+    /// as they are visible. Neighbours in this list are really neighbours. `sheet`: from the
+    /// "TAG 1 POKÉMON" sheet, which shows the whole list at once (the Tags tab shows ~4).
+    TagList { tags: Vec<String>, sheet: bool },
 }
 
 fn up(s: &str) -> String {
@@ -88,7 +96,7 @@ pub fn counters(lines: &[Line]) -> Vec<Fact> {
 }
 
 pub fn tags(lines: &[Line]) -> Vec<Fact> {
-    lines
+    let mut out: Vec<Fact> = lines
         .iter()
         .filter(|l| l.text.contains("have this tag"))
         .filter_map(|l| {
@@ -96,7 +104,53 @@ pub fn tags(lines: &[Line]) -> Vec<Fact> {
             let name = lines.iter().filter(|o| o.b <= l.t + 0.005 && l.t - o.b < 0.04 && (o.l - l.l).abs() < 0.05).max_by(|a, b| a.b.total_cmp(&b.b))?;
             Some(Fact::TagCount { tag: name.text.trim().to_string(), count })
         })
-        .collect()
+        .collect();
+    let order: Vec<String> = out.iter().filter_map(|f| if let Fact::TagCount { tag, .. } = f { Some(tag.clone()) } else { None }).collect();
+    if !order.is_empty() {
+        out.push(Fact::TagList { tags: order, sheet: false });
+    }
+    out
+}
+
+/// The "TAG 1 POKÉMON" sheet: every tag as a row (dot + name), DONE at the bottom.
+pub fn tag_assign(lines: &[Line]) -> Vec<Fact> {
+    let Some(head) = lines.iter().find(|l| l.t < 0.15 && up(&l.text).starts_with("TAG ") && up(&l.text).contains("POK")) else { return vec![] };
+    let done = lines.iter().find(|l| up(&l.text).trim() == "DONE").map(|l| l.t).unwrap_or(1.0);
+    let mut rows: Vec<&Line> = lines.iter().filter(|l| l.t > head.b + 0.05 && l.b < done && l.l < 0.3 && l.cx() < 0.6).collect();
+    rows.sort_by(|a, b| a.t.total_cmp(&b.t));
+    let tags: Vec<String> = rows
+        .iter()
+        .map(|l| l.text.trim_start_matches(|c: char| !c.is_alphanumeric()).trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+    if tags.is_empty() { vec![] } else { vec![Fact::TagList { tags, sheet: true }] }
+}
+
+/// Which search the storage grid is filtered by, if any. Two layouts:
+/// - a tag tapped on the Tags tab: the header shows the tag name with the match count below;
+/// - a typed search: header "POKÉMON (112)", the text in the search bar below it.
+pub fn storage_search(lines: &[Line]) -> Option<Fact> {
+    let centred = |l: &&Line| l.cx() > 0.35 && l.cx() < 0.65;
+    let header = lines.iter().filter(|l| l.t < 0.075).filter(centred).min_by(|a, b| a.t.total_cmp(&b.t))?;
+    let h = up(&header.text).replace('É', "E");
+    let count = below(lines, header, 0.04)?;
+    if h.trim() == "POKEMON" {
+        if !count.text.contains('(') {
+            return None;
+        }
+        let results = num(&count.text)? as u32;
+        let bar = lines.iter().filter(|l| l.t > 0.1 && l.t < 0.19).filter(centred).min_by(|a, b| a.t.total_cmp(&b.t))?;
+        let q = bar.text.trim().trim_start_matches(['Q', 'q', '🔍']).trim();
+        if q.is_empty() || up(q) == "SEARCH" {
+            return None;
+        }
+        return Some(Fact::StorageSearch { query: q.to_string(), results });
+    }
+    if ["ITEMS", "EGGS", "FRIENDS", "TAGS"].contains(&h.trim()) || !count.text.trim().chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let results = num(&count.text)? as u32;
+    Some(Fact::StorageSearch { query: format!("#{}", header.text.trim().trim_start_matches('#').trim()), results })
 }
 
 fn is_date_like(s: &str) -> bool {
@@ -305,7 +359,12 @@ pub fn read(label: &str, lines: &[Line]) -> Vec<Fact> {
         "egg_detail" => egg_detail(lines),
         "profile_me" => profile_me(lines),
         "weather" => weather(lines),
-        "storage_grid" => storage_grid(lines),
+        "tag_assign" => tag_assign(lines),
+        "storage_grid" | "storage_search" => {
+            let mut v = storage_grid(lines);
+            v.extend(storage_search(lines));
+            v
+        }
         _ => vec![],
     });
     out

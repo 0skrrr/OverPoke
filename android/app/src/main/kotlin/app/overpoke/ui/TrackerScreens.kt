@@ -52,6 +52,7 @@ private data class OwnedRow(
     val suggested: String?, val purpose: String?, val lastSeen: Long,
 ) {
     val pct: Int? get() = if (ivA != null && exact) ((ivA + ivD!! + ivS!!) * 100 + 22) / 45 else maxPct
+    val tagList: List<String> get() = tags?.split(" · ").orEmpty()
     val named: Boolean get() = suggested != null && nickname != null &&
         app.overpoke.data.Fuzzy.norm(nickname) == app.overpoke.data.Fuzzy.norm(suggested)
 }
@@ -105,8 +106,16 @@ fun CollectionScreen(modifier: Modifier) {
     var onlyLucky by rememberSaveable { mutableStateOf(false) }
     var onlyShadow by rememberSaveable { mutableStateOf(false) }
     var unknownSp by rememberSaveable { mutableStateOf(false) }
+    var tagSel by rememberSaveable { mutableStateOf<String?>(null) }
+    // Tags in the game's own order (as last seen on a tag list), then any others A–Z.
+    val allTags = remember {
+        val order = Db.get(ctx).readableDatabase.rawQuery("SELECT tag FROM tag_list WHERE pos IS NOT NULL ORDER BY pos", null)
+            .use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+        val used = all.flatMap { it.tagList }.toSet()
+        order.filter { it in used } + (used - order.toSet()).sorted()
+    }
 
-    val rows = remember(q, sort, desc, purposes, onlyExact, toRename, onlyLucky, onlyShadow, unknownSp) {
+    val rows = remember(q, sort, desc, purposes, onlyExact, toRename, onlyLucky, onlyShadow, unknownSp, tagSel) {
         val t = q.trim().lowercase()
         all.asSequence()
             .filter { r ->
@@ -118,6 +127,7 @@ fun CollectionScreen(modifier: Modifier) {
             .filter { !onlyLucky || it.lucky }
             .filter { !onlyShadow || it.shadow }
             .filter { !unknownSp || it.speciesId == "?" }
+            .filter { tagSel == null || tagSel in it.tagList }
             .sortedWith(
                 when (sort) {
                     SortBy.Recent -> compareBy { it.lastSeen }
@@ -158,6 +168,13 @@ fun CollectionScreen(modifier: Modifier) {
                 androidx.compose.material3.FilterChip(onlyLucky, { onlyLucky = !onlyLucky }, { Text("Lucky") })
                 androidx.compose.material3.FilterChip(onlyShadow, { onlyShadow = !onlyShadow }, { Text("Shadow") })
                 androidx.compose.material3.FilterChip(unknownSp, { unknownSp = !unknownSp }, { Text("Species unknown") })
+            }
+            if (allTags.isNotEmpty()) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    allTags.forEach { t ->
+                        androidx.compose.material3.FilterChip(tagSel == t, { tagSel = if (tagSel == t) null else t }, { Text("#$t") })
+                    }
+                }
             }
             Text("${rows.size} of ${all.size} Pokémon", Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.labelLarge)
         }

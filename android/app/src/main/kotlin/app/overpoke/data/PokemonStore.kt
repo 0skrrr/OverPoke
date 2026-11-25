@@ -102,12 +102,25 @@ object PokemonStore {
                 if (existing.second != scan.optInt("cp")) event(db, existing.first, now, "cp_changed", "${existing.second} → ${scan.optInt("cp")}")
                 existing.first
             }
-            db.delete("pokemon_tag", "pokemon_id = ?", arrayOf(id.toString()))
-            val tags = scan.getJSONArray("tags")
-            for (i in 0 until tags.length()) {
-                db.insertWithOnConflict("pokemon_tag", null, ContentValues().apply {
-                    put("pokemon_id", id); put("tag", tags.getString(i))
-                }, android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE)
+            // The tag band was on screen: it's the full set, so tags no longer shown were removed.
+            if (scan.optBoolean("tagsRead", true)) {
+                val tags = scan.getJSONArray("tags").let { t -> List(t.length()) { TagSync.detailTag(db, t.getString(it)) } }.filterNotNull().distinct()
+                val before = db.rawQuery("SELECT tag FROM pokemon_tag WHERE pokemon_id = ?", arrayOf(id.toString()))
+                    .use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
+                db.delete("pokemon_tag", "pokemon_id = ?", arrayOf(id.toString()))
+                for (t in tags) {
+                    db.insertWithOnConflict("pokemon_tag", null, ContentValues().apply {
+                        put("pokemon_id", id); put("tag", t)
+                    }, android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE)
+                }
+                val gone = before - tags.toSet()
+                val added = tags.toSet() - before
+                if (existing != null && (gone.isNotEmpty() || added.isNotEmpty())) {
+                    app.overpoke.capture.ActivityLog.add(
+                        "${scan.optString("speciesName")} CP${scan.optInt("cp")} tags: " +
+                            (added.map { "+$it" } + gone.map { "−$it" }).joinToString(" "),
+                    )
+                }
             }
             rowId = id
             if (exact && best != null) {

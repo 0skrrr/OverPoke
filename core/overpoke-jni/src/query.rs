@@ -189,7 +189,7 @@ pub fn scan_screen(ocr: &str, px: Option<Pixels>) -> String {
         "speciesId": s.species.id, "speciesName": s.species.name, "dex": s.species.dex,
         "nickname": nickname, "cp": p.cp, "hp": p.hp, "hpMax": p.hp_max,
         "weight": p.weight, "height": p.height, "lucky": p.lucky, "shadow": s.shadow, "purified": s.purified,
-        "tags": p.tags, "moves": s.moves, "stardustCost": p.stardust_cost,
+        "tags": p.tags, "tagsRead": p.tags_read, "moves": s.moves, "stardustCost": p.stardust_cost,
         "candidates": c.len(),
         "ivs": c.iter().take(10).map(|x| json!({ "level": ivcalc::level_of(x.level_idx), "iv": [x.iv.atk, x.iv.def, x.iv.sta], "percent": x.iv.percent() })).collect::<Vec<_>>(),
         "minPercent": pct.iter().copied().fold(f32::MAX, f32::min),
@@ -261,6 +261,8 @@ pub fn scan_facts(label: &str, ocr: &str) -> String {
                 })
             }
             Fact::Weather { condition, boosted } => json!({ "kind": "weather", "condition": condition, "boosted": boosted }),
+            Fact::StorageSearch { query, results } => json!({ "kind": "search", "query": query, "results": results }),
+            Fact::TagList { tags, sheet } => json!({ "kind": "tagList", "tags": tags, "sheet": sheet }),
         })
         .collect();
     Value::Array(facts).to_string()

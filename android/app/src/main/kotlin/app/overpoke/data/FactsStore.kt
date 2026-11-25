@@ -17,11 +17,16 @@ object FactsStore {
         val eggs = mutableListOf<JSONObject>()
         db.beginTransaction()
         try {
+            // A storage search for one tag: the cards shown are the Pokémon that have it.
+            val searchFact = (0 until facts.length()).map { facts.getJSONObject(it) }.firstOrNull { it.getString("kind") == "search" }
+            val searchTag = searchFact?.let { TagSync.searchedTag(db, it.getString("query")) }
+            val cards = mutableListOf<Long>()
             for (i in 0 until facts.length()) {
                 val f = facts.getJSONObject(i)
                 when (f.getString("kind")) {
                     "counter" -> counter(db, f.getString("key"), f.getInt("value"), f.optIntOrNull("max"), now)
-                    "tag" -> counter(db, "tag:" + f.getString("tag"), f.getInt("count"), null, now)
+                    "tag" -> counter(db, "tag:" + TagSync.canonical(db, f.getString("tag")), f.getInt("count"), null, now)
+                    "tagList" -> f.getJSONArray("tags").let { t -> TagSync.onTagList(db, List(t.length()) { t.getString(it) }, f.optBoolean("sheet"), now) }
                     "stat" -> db.insertWithOnConflict("trainer_stat", null, ContentValues().apply {
                         put("key", f.getString("key")); put("value", f.getString("value")); put("at", now)
                     }, SQLiteDatabase.CONFLICT_REPLACE)
@@ -43,12 +48,13 @@ object FactsStore {
                         if (f.optBoolean("giftSent")) giftSent(db, id, now)
                     }
                     "giftOpened" -> giftOpened(db, f, now)
-                    "gridCard" -> gridCard(db, f, now)
+                    "gridCard" -> gridCard(db, f, now, searchTag)?.let { cards += it }
                     "egg" -> eggs += f
                     "eggDetail" -> eggDetail(db, f, now)
                 }
             }
             if (eggs.isNotEmpty()) eggGrid(db, eggs, now)
+            if (searchTag != null) TagSync.onSearch(db, searchTag, searchFact.getInt("results"), cards, now)
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -139,18 +145,23 @@ object FactsStore {
      * when the detail page is opened). Nicknamed cards are saved by nickname + CP with the species
      * unknown, because a nickname doesn't say the species; opening the detail page fills it in.
      */
-    private fun gridCard(db: SQLiteDatabase, f: JSONObject, now: Long) {
-        if (!f.isNull("oid")) { namedGridCard(db, f, now); return }
+    private fun gridCard(db: SQLiteDatabase, f: JSONObject, now: Long, tag: String?): Long? {
+        if (!f.isNull("oid")) return namedGridCard(db, f, now)
         val cp = f.getInt("cp").toString()
         val species = f.optStringOrNull("speciesId")
         val id = if (species != null) {
-            db.rawQuery("SELECT id FROM pokemon WHERE species_id = ? AND cp = ? AND gone_at IS NULL LIMIT 1", arrayOf(species, cp))
-                .use { c -> if (c.moveToFirst()) c.getLong(0) else null }
+            // Two Pokémon of one species with the same CP: in a tag search, prefer the one with the tag.
+            db.rawQuery(
+                """SELECT id FROM pokemon p WHERE species_id = ? AND cp = ? AND gone_at IS NULL
+                   ORDER BY EXISTS (SELECT 1 FROM pokemon_tag t WHERE t.pokemon_id = p.id AND t.tag = ?) DESC LIMIT 1""",
+                arrayOf(species, cp, tag ?: ""),
+            ).use { c -> if (c.moveToFirst()) c.getLong(0) else null }
         } else {
             Fuzzy.findByNickname(db, f.getString("name"), f.getInt("cp"))
         }
-        if (id != null) {
+        return if (id != null) {
             db.update("pokemon", ContentValues().apply { put("last_seen", now) }, "id = ?", arrayOf(id.toString()))
+            id
         } else {
             // Nicknamed cards: species unknown ("?") until the detail page is opened once.
             db.insert("pokemon", null, ContentValues().apply {
@@ -162,7 +173,7 @@ object FactsStore {
     }
 
     /** A card whose nickname is an OverPoke name: exact identity and IVs straight from the grid. */
-    private fun namedGridCard(db: SQLiteDatabase, f: JSONObject, now: Long) {
+    private fun namedGridCard(db: SQLiteDatabase, f: JSONObject, now: Long): Long? {
         val oid = f.getInt("oid")
         val iv = f.getJSONArray("iv")
         val cv = ContentValues().apply {
@@ -170,9 +181,10 @@ object FactsStore {
             put("iv_atk", iv.getInt(0)); put("iv_def", iv.getInt(1)); put("iv_sta", iv.getInt(2)); put("iv_exact", 1)
         }
         val n = db.update("pokemon", cv, "oid = ?", arrayOf(oid.toString()))
-        if (n == 0) db.insert("pokemon", null, cv.apply {
+        if (n == 0) return db.insert("pokemon", null, cv.apply {
             put("oid", oid); put("species_id", UNKNOWN_SPECIES); put("nickname", f.getString("name")); put("first_seen", now)
-        })
+        }).takeIf { it > 0 }
+        return db.rawQuery("SELECT id FROM pokemon WHERE oid = ?", arrayOf(oid.toString())).use { c -> if (c.moveToFirst()) c.getLong(0) else null }
     }
 
     /** The egg grid is a complete list: replace the current set. */

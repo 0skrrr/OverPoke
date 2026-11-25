@@ -8,6 +8,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
+        manifestPlaceholders["appLabel"] = "OverPoke"
         applicationId = "app.overpoke"
         minSdk = 29
         targetSdk = 36
@@ -32,6 +33,7 @@ android {
             initWith(getByName("release"))
             matchingFallbacks += listOf("release")
             applicationIdSuffix = ".qa"
+            manifestPlaceholders["appLabel"] = "OverPoke QA" // test copy with its own database
             isDebuggable = true // only so test files can be copied in (run-as); R8 still runs
         }
     }
