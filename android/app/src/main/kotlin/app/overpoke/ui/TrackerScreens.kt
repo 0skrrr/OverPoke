@@ -65,7 +65,8 @@ fun CollectionScreen(modifier: Modifier) {
                     val hasIv = !c.isNull(3)
                     add(
                         OwnedRow(
-                            names[c.getString(0)] ?: c.getString(0), c.getString(1), c.getInt(2),
+                            names[c.getString(0)] ?: if (c.getString(0) == "?") "species unknown" else c.getString(0),
+                            c.getString(1), c.getInt(2),
                             if (hasIv) "${c.getInt(3)}/${c.getInt(4)}/${c.getInt(5)}" else null,
                             if (hasIv) ((c.getInt(3) + c.getInt(4) + c.getInt(5)) * 100 / 45) else null,
                             c.getInt(6) == 1, if (c.isNull(7)) null else c.getDouble(7), c.getInt(8) == 1, c.getString(9),

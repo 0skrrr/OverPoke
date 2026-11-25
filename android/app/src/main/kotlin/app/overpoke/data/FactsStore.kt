@@ -90,12 +90,12 @@ object FactsStore {
         db.rawQuery("SELECT id FROM friend WHERE trainer_name = ?", arrayOf(name)).use { c ->
             if (c.moveToFirst()) return c.getLong(0)
         }
-        val key = norm(name)
+        val key = Fuzzy.norm(name)
         val allowed = if (key.length >= 8) 2 else 1
         return db.rawQuery("SELECT id, trainer_name FROM friend", null).use { c ->
             var best: Pair<Long, Int>? = null
             while (c.moveToNext()) {
-                val d = editDistance(key, norm(c.getString(1)), allowed)
+                val d = Fuzzy.distance(key, Fuzzy.norm(c.getString(1)), allowed)
                 if (d <= allowed && (best == null || d < best.second)) best = c.getLong(0) to d
             }
             best?.first
@@ -103,25 +103,6 @@ object FactsStore {
     }
 
     private fun isClean(s: String) = s.isNotEmpty() && s.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }
-
-    private fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
-
-    /** Levenshtein distance, giving up early once it exceeds `limit`. */
-    private fun editDistance(a: String, b: String, limit: Int): Int {
-        if (kotlin.math.abs(a.length - b.length) > limit) return limit + 1
-        var prev = IntArray(b.length + 1) { it }
-        for (i in 1..a.length) {
-            val cur = IntArray(b.length + 1).also { it[0] = i }
-            var rowMin = cur[0]
-            for (j in 1..b.length) {
-                cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
-                rowMin = minOf(rowMin, cur[j])
-            }
-            if (rowMin > limit) return limit + 1
-            prev = cur
-        }
-        return prev[b.length]
-    }
 
     private fun giftSent(db: SQLiteDatabase, friendId: Long, now: Long) {
         // The toast stays visible for a few seconds: count one gift per friend per hour at most.
@@ -155,8 +136,8 @@ object FactsStore {
 
     /**
      * A storage-grid card. Cards showing a species name are saved by species + CP (IVs come later,
-     * when the detail page is opened). Nicknamed cards only refresh a Pokémon already known by
-     * nickname + CP, because the species can't be read from a nickname.
+     * when the detail page is opened). Nicknamed cards are saved by nickname + CP with the species
+     * unknown, because a nickname doesn't say the species; opening the detail page fills it in.
      */
     private fun gridCard(db: SQLiteDatabase, f: JSONObject, now: Long) {
         val cp = f.getInt("cp").toString()
@@ -165,14 +146,16 @@ object FactsStore {
             db.rawQuery("SELECT id FROM pokemon WHERE species_id = ? AND cp = ? AND gone_at IS NULL LIMIT 1", arrayOf(species, cp))
                 .use { c -> if (c.moveToFirst()) c.getLong(0) else null }
         } else {
-            db.rawQuery("SELECT id FROM pokemon WHERE nickname = ? AND cp = ? AND gone_at IS NULL LIMIT 1", arrayOf(f.getString("name"), cp))
-                .use { c -> if (c.moveToFirst()) c.getLong(0) else null }
+            Fuzzy.findByNickname(db, f.getString("name"), f.getInt("cp"))
         }
         if (id != null) {
             db.update("pokemon", ContentValues().apply { put("last_seen", now) }, "id = ?", arrayOf(id.toString()))
-        } else if (species != null) {
+        } else {
+            // Nicknamed cards: species unknown ("?") until the detail page is opened once.
             db.insert("pokemon", null, ContentValues().apply {
-                put("species_id", species); put("cp", f.getInt("cp")); put("first_seen", now); put("last_seen", now)
+                put("species_id", species ?: UNKNOWN_SPECIES)
+                if (species == null) put("nickname", f.getString("name"))
+                put("cp", f.getInt("cp")); put("first_seen", now); put("last_seen", now)
             })
         }
     }
@@ -209,6 +192,9 @@ object FactsStore {
         else db.insert("egg", null, cv.apply { put("km", km); put("walked", f.getDouble("walked")); put("first_seen", now) })
     }
 }
+
+/** Placeholder species for Pokémon only seen as a nicknamed storage card. */
+const val UNKNOWN_SPECIES = "?"
 
 fun JSONObject.optStringOrNull(k: String): String? = if (isNull(k)) null else optString(k)
 fun JSONObject.optIntOrNull(k: String): Int? = if (isNull(k)) null else optInt(k)

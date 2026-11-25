@@ -59,6 +59,10 @@ object PokemonStore {
         db.beginTransaction()
         try {
             val existing = findExisting(db, species, weight, height, scan.optInt("cp"), scan.optInt("hpMax"))
+                ?: scan.str("nickname")?.let { nick ->
+                    // A nicknamed card seen in the storage grid (species unknown until now).
+                    Fuzzy.findByNickname(db, nick, scan.optInt("cp"), unknownSpeciesOnly = true)?.let { it to scan.optInt("cp") }
+                }
 
             val id = if (existing == null) {
                 cv.put("first_seen", now)
