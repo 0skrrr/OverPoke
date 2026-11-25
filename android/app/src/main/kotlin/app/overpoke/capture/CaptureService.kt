@@ -61,6 +61,9 @@ class CaptureService : Service() {
     private var lastLabel: String? = null
     private var lastUnknownSave = 0L
     private var lastAudit = 0L
+    private var lastAuditLabel: String? = null
+    /** When a Team GO Rocket battle screen was last seen: the next encounter is a shadow catch. */
+    private var lastRocketSeen = 0L
     private var auditSaves = 0
 
     // Detail-page scanning: scan once each time a detail page settles (new Pokémon, swipe, power-up).
@@ -141,13 +144,16 @@ class CaptureService : Service() {
 
             // Audit mode: one picture every 2 s, named with the label OverPoke assigned, so the
             // classifier can be checked against what was really on screen.
-            if (now - lastAudit >= AUDIT_INTERVAL_MS && Prefs.audit(this)) {
+            val guessChanged = res.labelName != lastAuditLabel
+            if ((now - lastAudit >= AUDIT_INTERVAL_MS || (guessChanged && now - lastAudit >= 300)) && Prefs.audit(this)) {
+                lastAuditLabel = res.labelName
                 lastAudit = now
                 saveFrame(it, res, AuditFrames.dir(this), "audit")
                 if (++auditSaves % 50 == 0) AuditFrames.trim(this)
             }
 
             val label = res.labelName
+            if (label in ROCKET_LABELS) lastRocketSeen = now
             // Screens worth reading: scan once each time one settles (new Pokémon, swipe,
             // scroll, power-up…), never per frame.
             if (label in SCAN_LABELS) {
@@ -157,7 +163,11 @@ class CaptureService : Service() {
                 if (scanPendingSince != 0L && (!res.changed || now - scanPendingSince > SETTLE_MS) && now - lastScan > MIN_SCAN_GAP_MS) {
                     scanPendingSince = 0L
                     lastScan = now
-                    if (label == DETAIL || label == APPRAISAL) scanDetail(it) else scanTracker(it, label)
+                    when (label) {
+                        DETAIL, APPRAISAL -> scanDetail(it)
+                        ENCOUNTER -> scanEncounter(it, now)
+                        else -> scanTracker(it, label)
+                    }
                 }
             } else scanPendingSince = 0L
 
@@ -195,10 +205,44 @@ class CaptureService : Service() {
         main.post { bubble?.text = summary }
     }
 
+    private fun scanEncounter(image: android.media.Image, now: Long) {
+        val bmp = toBitmap(image)
+        val source = if (now - lastRocketSeen < ROCKET_WINDOW_MS) "shadow" else "wild"
+        val summary = try {
+            val json = NativeCore.scanEncounter(ocr.read(bmp), source, Prefs.boostedTypes(this))
+            if (json == "null") "● encounter" else {
+                val e = org.json.JSONObject(json)
+                val lv = if (e.getDouble("minLevel") == e.getDouble("maxLevel")) "L%.0f".format(e.getDouble("minLevel"))
+                else "L%.0f–%.0f".format(e.getDouble("minLevel"), e.getDouble("maxLevel"))
+                val weather = when { e.isNull("boosted") -> ""; e.getBoolean("boosted") -> " ☀boosted"; else -> "" }
+                val hundo = if (e.getBoolean("hundoPossible")) " · 💯 possible" else ""
+                "● %s %s · %s%s · %.0f–%.0f%% · %s%s".format(
+                    e.getString("speciesName"), "CP${e.getInt("cp")}", e.getString("source"), weather,
+                    e.getDouble("minPercent"), e.getDouble("maxPercent"), lv, hundo,
+                )
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("OverPoke", "encounter scan failed", e)
+            "● encounter"
+        } finally {
+            bmp.recycle()
+        }
+        main.post { bubble?.text = summary }
+    }
+
     private fun scanTracker(image: android.media.Image, label: String) {
         val bmp = toBitmap(image)
         val summary = try {
-            val n = FactsStore.save(this, org.json.JSONArray(NativeCore.scanFacts(label, ocr.read(bmp))))
+            val facts = org.json.JSONArray(NativeCore.scanFacts(label, ocr.read(bmp)))
+            // Remember the weather's boosted types for encounter estimates.
+            for (i in 0 until facts.length()) {
+                val f = facts.getJSONObject(i)
+                if (f.getString("kind") == "weather") {
+                    val types = f.getJSONArray("boosted")
+                    Prefs.setBoostedTypes(this, List(types.length()) { types.getString(it) }.joinToString(","))
+                }
+            }
+            val n = FactsStore.save(this, facts)
             if (n == 0) "● $label" else "● $label  ✓ $n saved"
         } catch (e: Exception) {
             android.util.Log.w("OverPoke", "tracker scan failed", e)
@@ -288,10 +332,13 @@ class CaptureService : Service() {
         private const val AUDIT_INTERVAL_MS = 2000L
         private const val DETAIL = "pokemon_detail"
         private const val APPRAISAL = "appraisal"
+        private const val ENCOUNTER = "encounter"
+        private val ROCKET_LABELS = setOf("rocket_battle", "rocket_vs", "rocket_leader", "rocket_summary")
+        private const val ROCKET_WINDOW_MS = 3 * 60 * 1000L
         private const val SETTLE_MS = 1200L
         private const val MIN_SCAN_GAP_MS = 1500L
         private val SCAN_LABELS = setOf(
-            DETAIL, APPRAISAL, "tags", "friends_list", "friend_profile", "gift_open", "items", "eggs",
+            DETAIL, APPRAISAL, ENCOUNTER, "weather", "tags", "friends_list", "friend_profile", "gift_open", "items", "eggs",
             "egg_detail", "profile_me", "storage_grid", "storage_search",
         )
 

@@ -242,7 +242,39 @@ pub fn scan_facts(label: &str, ocr: &str) -> String {
                 json!({ "kind": "eggDetail", "walked": walked, "km": km, "place": received_place, "date": received_date })
             }
             Fact::TrainerStat { key, value } => json!({ "kind": "stat", "key": key, "value": value }),
+            Fact::Weather { condition, boosted } => json!({ "kind": "weather", "condition": condition, "boosted": boosted }),
         })
         .collect();
     Value::Array(facts).to_string()
+}
+
+/// IV estimate on the encounter screen. `source`: "wild" | "shadow" | "raid" | "research".
+/// `boosted_types`: comma-separated types boosted by the current weather ("" = unknown).
+pub fn scan_encounter(ocr: &str, source: &str, boosted_types: &str) -> String {
+    use overpoke_core::encounter::{self, Source};
+    let Some(g) = gd() else { return "null".into() };
+    let lines = overpoke_core::detail::parse_lines(ocr);
+    let Some((name, cp)) = encounter::read_pill(&lines) else { return "null".into() };
+    let src = match source {
+        "shadow" => Source::Shadow,
+        "raid" => Source::Raid,
+        "research" => Source::Research,
+        _ => Source::Wild,
+    };
+    // Weather boost: known if we've seen the weather screen recently and know the species' types.
+    let boosted = (!boosted_types.is_empty()).then(|| {
+        let bt: Vec<&str> = boosted_types.split(',').collect();
+        g.species_by_name(&name).first().is_some_and(|s| s.types.iter().any(|t| *t != types::NONE && bt.contains(&types::name(*t))))
+    });
+    let Some(e) = encounter::estimate(g, &name, cp, src, boosted) else { return "null".into() };
+    let pct: Vec<f32> = e.candidates.iter().map(|c| c.iv.percent()).collect();
+    let lv: Vec<f32> = e.candidates.iter().map(|c| ivcalc::level_of(c.level_idx)).collect();
+    json!({
+        "speciesId": e.species.id, "speciesName": e.species.name, "cp": e.cp, "source": src.name(),
+        "boosted": boosted, "candidates": e.candidates.len(),
+        "minPercent": pct.iter().copied().fold(f32::MAX, f32::min), "maxPercent": pct.iter().copied().fold(f32::MIN, f32::max),
+        "minLevel": lv.iter().copied().fold(f32::MAX, f32::min), "maxLevel": lv.iter().copied().fold(f32::MIN, f32::max),
+        "hundoPossible": e.candidates.iter().any(|c| c.iv.atk == 15 && c.iv.def == 15 && c.iv.sta == 15),
+    })
+    .to_string()
 }

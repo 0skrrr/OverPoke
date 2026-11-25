@@ -32,7 +32,9 @@ class DebugScanActivity : Activity() {
                 // Files named "<label>__name.png" are tracker screens; others are detail pages.
                 val label = f.name.substringBefore("__", "")
                 val summary: String
-                if (label.isNotEmpty()) {
+                if (label == "encounter") {
+                    summary = "encounter: " + NativeCore.scanEncounter(lines, "wild", "normal,rock")
+                } else if (label.isNotEmpty()) {
                     val facts = org.json.JSONArray(NativeCore.scanFacts(label, lines))
                     summary = "$label: ${FactsStore.save(this, facts)} facts " + facts.toString().take(300)
                 } else {

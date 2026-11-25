@@ -27,6 +27,8 @@ object NativeCore {
     @JvmStatic external fun dataSource(): String
     /** OCR lines (`l t r b<TAB>text`, normalised) of a detail page → JSON scan result or "null". */
     @JvmStatic external fun scanDetail(ocr: String): String
+    /** Encounter-screen IV estimate. source: wild|shadow|raid|research; boosted: "normal,rock" or "". */
+    @JvmStatic external fun scanEncounter(ocr: String, source: String, boosted: String): String
     /** Tracker facts (counters, friends, gifts, items, eggs, stats) for a classified screen: JSON array. */
     @JvmStatic external fun scanFacts(label: String, ocr: String): String
     /** Detail page plus appraisal bars when visible; `buffer` is the RGBA frame the OCR came from. */

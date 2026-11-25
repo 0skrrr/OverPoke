@@ -90,3 +90,8 @@ fn trainer_profile() {
     assert!(f.contains(&Fact::TrainerStat { key: "start_date".into(), value: "16/06/2019".into() }));
     assert!(f.contains(&Fact::TrainerStat { key: "week_km".into(), value: "3.5 km".into() }));
 }
+
+#[test]
+fn weather_boosts() {
+    assert_eq!(facts("weather"), vec![Fact::Weather { condition: "Partly Cloudy".into(), boosted: vec!["normal".into(), "rock".into()] }]);
+}

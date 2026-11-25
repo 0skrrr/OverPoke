@@ -11,6 +11,14 @@ object Prefs {
     /** Audit mode: save a picture every 2 s, named with what OverPoke thinks the screen is. */
     fun audit(ctx: Context) = sp(ctx).getBoolean("audit", false)
     fun setAudit(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("audit", on).apply()
+
+    /** Types boosted by the weather, from the last weather screen; forgotten after an hour. */
+    fun boostedTypes(ctx: Context): String {
+        val at = sp(ctx).getLong("boosted_at", 0)
+        return if (System.currentTimeMillis() - at < 60 * 60 * 1000L) sp(ctx).getString("boosted", "") ?: "" else ""
+    }
+    fun setBoostedTypes(ctx: Context, types: String) =
+        sp(ctx).edit().putString("boosted", types).putLong("boosted_at", System.currentTimeMillis()).apply()
 }
 
 /**

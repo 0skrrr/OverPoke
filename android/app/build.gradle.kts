@@ -26,6 +26,20 @@ android {
             // Personal sideload build: sign with the debug key so `installRelease` works.
             signingConfig = signingConfigs.getByName("debug")
         }
+        // Release-identical (R8, shrinking) plus the debug-only scan harness, so OCR and the
+        // parsers can be tested exactly as they run on the phone.
+        create("qa") {
+            initWith(getByName("release"))
+            matchingFallbacks += listOf("release")
+            applicationIdSuffix = ".qa"
+            isDebuggable = true // only so test files can be copied in (run-as); R8 still runs
+        }
+    }
+    sourceSets {
+        getByName("qa") {
+            kotlin.directories.add("src/debug/kotlin")
+            manifest.srcFile("src/debug/AndroidManifest.xml")
+        }
     }
 }
 

@@ -21,6 +21,8 @@ pub enum Fact {
     EggDetail { walked: f32, km: u32, received_place: Option<String>, received_date: Option<String> },
     /// Profile totals ("Pokémon Caught" → "7,562").
     TrainerStat { key: String, value: String },
+    /// Weather screen: condition and the types it boosts.
+    Weather { condition: String, boosted: Vec<String> },
 }
 
 fn up(s: &str) -> String {
@@ -247,6 +249,23 @@ pub fn profile_me(lines: &[Line]) -> Vec<Fact> {
     out
 }
 
+pub fn weather(lines: &[Line]) -> Vec<Fact> {
+    let Some(h) = lines.iter().find(|l| up(&l.text).contains("BOOSTED TYPES")) else { return vec![] };
+    let boosted: Vec<String> = lines
+        .iter()
+        .filter(|l| l.t > h.b && l.t < h.b + 0.15)
+        .filter_map(|l| crate::types::by_name(l.text.trim()).map(|t| crate::types::name(t).to_string()))
+        .collect();
+    // Condition: the large centred line above the BOOSTED TYPES header.
+    let condition = lines
+        .iter()
+        .filter(|l| l.b < h.t && l.t > 0.3 && (l.cx() - 0.5).abs() < 0.15 && !l.text.contains("Gadget"))
+        .max_by(|a, b| a.b.total_cmp(&b.b))
+        .map(|l| l.text.trim().to_string())
+        .unwrap_or_default();
+    vec![Fact::Weather { condition, boosted }]
+}
+
 /// All facts for a screen label (from the classifier).
 pub fn read(label: &str, lines: &[Line]) -> Vec<Fact> {
     let mut out = counters(lines);
@@ -259,6 +278,7 @@ pub fn read(label: &str, lines: &[Line]) -> Vec<Fact> {
         "eggs" => eggs(lines),
         "egg_detail" => egg_detail(lines),
         "profile_me" => profile_me(lines),
+        "weather" => weather(lines),
         _ => vec![],
     });
     out

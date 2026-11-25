@@ -5,6 +5,7 @@ pub mod appraisal;
 pub mod classify;
 pub mod damage;
 pub mod detail;
+pub mod encounter;
 pub mod gamedata;
 pub mod ivcalc;
 pub mod pokeid;

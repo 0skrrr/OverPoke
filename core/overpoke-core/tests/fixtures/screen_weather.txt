@@ -1,0 +1,9 @@
+0.4019 0.0189 0.5981 0.0349	WEATHER
+0.4148 0.1279 0.7974 0.1439	Explorer Gadget turned on.
+0.2958 0.4448 0.7010 0.4738	Partly Cloudy
+0.3601 0.6221 0.6334 0.6368	BOOSTED TYPES
+0.1929 0.7382 0.3505 0.7545	NORMAL
+0.6751 0.7396 0.7783 0.7546	ROCK
+0.1025 0.7838 0.8491 0.8047	These Pokémon types are stronger, appear
+0.0992 0.8029 0.8204 0.8277	more frequently, and give bonus Stardust
+0.0997 0.8285 0.3441 0.8459	when caught.
