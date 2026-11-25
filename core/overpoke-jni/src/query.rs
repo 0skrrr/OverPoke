@@ -165,8 +165,13 @@ pub fn scan_screen(ocr: &str, px: Option<Pixels>) -> String {
     let favorite = px.as_ref().and_then(|p| appraisal::read_favorite(p.buf, p.width, p.height, p.stride, p.pixel_stride, &lines));
     let hint = caught.as_ref().map(|c| c.species.as_str());
     // An OverPoke nickname carries the ID and exact IVs (verified by its check character).
-    let named = detail::read_page(&lines).name.as_deref().and_then(overpoke_core::naming::parse);
-    let ivs = bars.or(named.map(|n| [n.iv.atk, n.iv.def, n.iv.sta]));
+    let page_name = detail::read_page(&lines).name;
+    let strict = page_name.as_deref().and_then(overpoke_core::naming::parse);
+    // A name whose purpose the user changed by hand: the app confirms it against the saved IVs.
+    let edited = if strict.is_none() { page_name.as_deref().and_then(overpoke_core::naming::parse_edited) } else { None };
+    let named = strict.or(edited);
+    // Only a strictly valid name may supply IVs; an edited one is confirmed by the app first.
+    let ivs = bars.or(strict.map(|n| [n.iv.atk, n.iv.def, n.iv.sta]));
     // Exact IVs should always fit CP/HP; if OCR/pixels disagree, fall back to none.
     let s = detail::resolve_with(g, &lines, ivs, hint).or_else(|| detail::resolve_with(g, &lines, None, hint));
     let Some(s) = s else { return "null".into() };
@@ -202,6 +207,8 @@ pub fn scan_screen(ocr: &str, px: Option<Pixels>) -> String {
         "caughtHow": p.caught_how,
         "oid": named.map(|n| n.oid),
         "namedPurpose": named.map(|n| n.purpose.letter().to_string()),
+        "purposeEdited": edited.is_some(),
+        "namedIv": named.map(|n| [n.iv.atk, n.iv.def, n.iv.sta]),
     })
     .to_string()
 }

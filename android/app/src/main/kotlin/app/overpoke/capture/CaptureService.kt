@@ -213,6 +213,8 @@ class CaptureService : Service() {
             val other = NativeCore.contentLabel(lines)
             val json = if (other.isNotEmpty()) "" else NativeCore.scanScreen(lines, plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride)
             if (other.isNotEmpty()) trackerSummary(image, bmp, other, lines)
+            // Blanche/Candela/Spark's appraisal intro covers the page for a moment.
+            else if (json == "null" && lines.contains("available to analyze")) "● appraising…"
             else if (json == "null") scrolledSummary(lines)
             else {
                 val saved = PokemonStore.save(this, org.json.JSONObject(json))

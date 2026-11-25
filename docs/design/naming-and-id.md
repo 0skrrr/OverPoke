@@ -27,6 +27,14 @@ Names from the first layout (`<ID><IVs><purpose><check><info>`, installed briefl
 ## Automatic purpose (thresholds are settings: Capture → Nicknames)
 In order: hundo/nundo → HH; Great or Ultra League rank ≤ *PvP limit* (50) → PP; IV % ≥ *raid minimum* (91) → RR; shiny/lucky/shadow/purified/event → CC (if "keep special" is on); IV % < *XX limit* (90, the user's choice) → XX (trade/transfer away); otherwise QQ. Trade and Buddy are only set by the user (`purpose_locked`). "Apply to Pokémon already named" rebuilds suggestions after changing the thresholds.
 
+## Changing the purpose by hand
+The user may rewrite the purpose letters in the game ("XX…" → "PP…"): that's their decision. The
+check character then no longer matches as written, but it does with the original purpose. Such a
+name is accepted only if the saved Pokémon with that ID has exactly the IVs the name says (a
+misread essentially never matches both); the written purpose is then locked for that Pokémon and
+their name counts as its name: never copied over, and left alone by "Apply to Pokémon already
+named".
+
 ## Flow
 1. A detail page is scanned and the IVs are exact (one candidate, usually after appraising).
 2. OverPoke keeps the Pokémon's ID (or adopts one read from its nickname, or assigns the next free one), builds the name and **copies it to the clipboard**. The bubble says what was copied. The user pastes it; OverPoke never types (rules).

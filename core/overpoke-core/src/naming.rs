@@ -221,6 +221,30 @@ pub fn parse(nickname: &str) -> Option<Parsed> {
     (got == check(&fixed)).then_some(Parsed { oid, iv, purpose }).or_else(|| parse_v1(&chars))
 }
 
+/// A name whose purpose letters the user changed by hand ("XX015DFB587" → "QQ015DFB587"): the
+/// check character still matches the original purpose. Returns the ID/IVs with the purpose as
+/// written. The caller must confirm it against the saved Pokémon (same ID *and* same IVs),
+/// because trying every purpose makes a lucky misread 8× likelier than with `parse`.
+pub fn parse_edited(nickname: &str) -> Option<Parsed> {
+    if parse(nickname).is_some() {
+        return None;
+    }
+    let chars: Vec<char> = nickname.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_uppercase()).collect();
+    if chars.len() < 9 {
+        return None;
+    }
+    let written = match (Purpose::from_letter(chars[0]), Purpose::from_letter(chars[1])) {
+        (Some(a), Some(b)) if a == b => a,
+        _ => return None,
+    };
+    Purpose::ALL.iter().filter(|p| **p != written).find_map(|p| {
+        let mut c = chars.clone();
+        c[0] = p.letter();
+        c[1] = p.letter();
+        parse(&c.iter().collect::<String>()).map(|x| Parsed { purpose: written, ..x })
+    })
+}
+
 /// The first layout (25 Nov 2026, briefly installed): `<ID><IVs><purpose><check><info>`.
 fn parse_v1(chars: &[char]) -> Option<Parsed> {
     if chars.len() < 8 {
@@ -252,6 +276,21 @@ mod tests {
         assert!(n.starts_with("PPCWQ0FF"), "{n}");
         assert!(n.ends_with("G3"), "{n}");
         assert!(n.chars().all(|c| c.is_ascii_alphanumeric()) && n.len() <= 12, "{n}");
+    }
+
+    #[test]
+    fn purpose_changed_by_hand() {
+        let i = input(15, 12, 12, None, None, 0);
+        let xx = build(Purpose::Transfer, &i);
+        // The user rewrote XX as QQ in the game: the strict check fails…
+        let qq = format!("QQ{}", &xx[2..]);
+        assert_eq!(parse(&qq), None);
+        // …but it's recognised as edited, with the purpose as written.
+        let e = parse_edited(&qq).unwrap();
+        assert_eq!((e.oid, e.iv, e.purpose), (13_207, i.iv, Purpose::Undecided));
+        // An intact name is not "edited", and a mangled ID is not accepted either way.
+        assert_eq!(parse_edited(&xx), None);
+        assert_eq!(parse_edited(&format!("QQ{}", &xx[2..].replace('C', "D"))), None);
     }
 
     #[test]

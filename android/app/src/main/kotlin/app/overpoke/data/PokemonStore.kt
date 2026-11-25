@@ -75,7 +75,17 @@ object PokemonStore {
             putNull("gone_at")
         }
 
-        val scannedOid = if (scan.isNull("oid")) null else scan.getInt("oid")
+        var scannedOid = if (scan.isNull("oid")) null else scan.getInt("oid")
+        // The user changed the purpose letters by hand ("XX…" → "QQ…"): trust it only if that ID's
+        // saved Pokémon has exactly the IVs the name says.
+        val edited = scan.optBoolean("purposeEdited") && scannedOid != null && run {
+            val iv = scan.optJSONArray("namedIv") ?: return@run false
+            db.rawQuery(
+                "SELECT 1 FROM pokemon WHERE oid = ? AND iv_exact = 1 AND iv_atk = ? AND iv_def = ? AND iv_sta = ?",
+                arrayOf(scannedOid.toString(), iv.getInt(0).toString(), iv.getInt(1).toString(), iv.getInt(2).toString()),
+            ).use { it.moveToFirst() }
+        }
+        if (scan.optBoolean("purposeEdited") && !edited) scannedOid = null
         var suggestion: Pair<String, String>? = null
         var alreadyNamed = false
         var rowId = -1L
@@ -125,7 +135,19 @@ object PokemonStore {
                 }
             }
             rowId = id
-            if (exact && best != null) {
+            if (edited) {
+                // Their purpose wins from now on, and their name is the name (never copied over).
+                val letter = scan.getString("namedPurpose")
+                val nick = scan.optString("nickname")
+                val before = db.rawQuery("SELECT purpose, purpose_locked FROM pokemon WHERE id = ?", arrayOf(id.toString()))
+                    .use { c -> if (c.moveToFirst()) c.getString(0) to (c.getInt(1) == 1) else null }
+                db.update("pokemon", ContentValues().apply {
+                    put("purpose", letter); put("purpose_locked", 1); put("suggested_name", nick)
+                }, "id = ?", arrayOf(id.toString()))
+                alreadyNamed = true
+                suggestion = nick to "your choice $letter$letter"
+                if (before != (letter to true)) app.overpoke.capture.ActivityLog.add("${scan.optString("speciesName")}: purpose changed by hand to $letter$letter, kept")
+            } else if (exact && best != null) {
                 val oid = ensureOid(db, id, scannedOid)
                 alreadyNamed = scannedOid == oid
                 suggestion = suggest(db, id, oid, best, scan)
@@ -219,7 +241,8 @@ object PokemonStore {
             db.rawQuery(
                 """SELECT id, oid, iv_atk, iv_def, iv_sta, COALESCE(great_rank, 0), COALESCE(ultra_rank, 0), COALESCE(flags, 0), suggested_name
                    FROM pokemon WHERE iv_exact = 1 AND oid IS NOT NULL AND gone_at IS NULL
-                     AND great_rank IS NOT NULL""",  // older rows lack PvP ranks: rebuilt on their next scan
+                     AND great_rank IS NOT NULL
+                     AND NOT (purpose_locked = 1 AND suggested_name = nickname)""",  // older rows lack PvP ranks: rebuilt on their next scan; names the user edited stay theirs
                 null,
             ).use { c ->
                 while (c.moveToNext()) {
