@@ -54,7 +54,11 @@ object FactsStore {
                         if (f.optBoolean("giftSent")) giftSent(db, id, now)
                     }
                     "giftOpened" -> giftOpened(db, f, now)
-                    "gridCard" -> gridCard(db, f, now, searchTag)?.let { cards += it }
+                    "gridCard" -> gridCard(db, f, now, searchTag)?.let { id ->
+                        cards += id
+                        if (f.has("selected")) TransferWatch.onCard(id, f.getBoolean("selected"))
+                    }
+                    "selectMode" -> TransferWatch.onSelectMode()
                     "gymBadge" -> gymBadge(db, f, now)
                     "gymName" -> gymName(db, f, now)
                     "buddy" -> buddy(db, f, now)
@@ -64,6 +68,9 @@ object FactsStore {
                 }
             }
             if (eggs.isNotEmpty()) eggGrid(db, eggs, now)
+            // Storage in normal mode (cards shown, not selecting): a waiting transfer went through.
+            val kinds = (0 until facts.length()).map { facts.getJSONObject(it).getString("kind") }
+            if ("gridCard" in kinds && "selectMode" !in kinds && TransferWatch.waiting()) TransferWatch.onDone(db, now)
             if ((0 until facts.length()).any { facts.getJSONObject(it).getString("kind").startsWith("friend") }) mergeCutNames(db)
             if (searchTag != null) TagSync.onSearch(db, searchTag, searchFact.getInt("results"), cards, now)
             db.setTransactionSuccessful()

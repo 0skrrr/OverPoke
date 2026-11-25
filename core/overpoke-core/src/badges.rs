@@ -62,3 +62,38 @@ pub fn gym_tier(buf: &[u8], width: usize, height: usize, stride: usize, ps: usiz
         None
     }
 }
+
+/// Storage in multi-select mode: which cards are selected (green-tinted card background).
+/// Returns `(cp, selected)` for each "CP n" line, in the order of `lines`. Measured: selected
+/// ≈ 227,248,217 (green leads red by ~20, blue by ~30); unselected ≈ 250,255,248.
+pub fn grid_selection(buf: &[u8], width: usize, height: usize, stride: usize, ps: usize, lines: &[Line]) -> Vec<(u32, bool)> {
+    if buf.len() < height * stride || ps < 3 {
+        return vec![];
+    }
+    let mut out = Vec::new();
+    for l in lines.iter().filter(|l| l.t > 0.17) {
+        let compact: String = l.text.to_uppercase().chars().filter(|c| !c.is_whitespace()).collect();
+        let Some(cp) = compact.strip_prefix("CP").and_then(|r| r.parse::<u32>().ok()) else { continue };
+        // A small patch of card background just left of the "CP" text.
+        let cx = ((l.l - 0.03) * width as f32) as isize;
+        let cy = (l.cy() * height as f32) as isize;
+        let (mut gr, mut gb, mut n) = (0i64, 0i64, 0i64);
+        for dy in -3..=3 {
+            for dx in -3..=3 {
+                let (x, y) = (cx + dx, cy + dy);
+                if x < 0 || y < 0 || x as usize >= width || y as usize >= height {
+                    continue;
+                }
+                let i = y as usize * stride + x as usize * ps;
+                let (r, g, b) = (buf[i] as i64, buf[i + 1] as i64, buf[i + 2] as i64);
+                gr += g - r;
+                gb += g - b;
+                n += 1;
+            }
+        }
+        if n > 0 {
+            out.push((cp, gr / n >= 15 && gb / n >= 22));
+        }
+    }
+    out
+}

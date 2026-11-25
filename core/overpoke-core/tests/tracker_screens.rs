@@ -302,3 +302,29 @@ fn friend_scrolled_name_off_screen() {
     let ocr = FRIEND_AT_REST.replace("FriendOne", "& Raichu").replace("\"20261114\"", "Level 57");
     assert!(read("friend_profile", &parse_lines(&ocr)).iter().all(|f| !matches!(f, Fact::FriendProfile { .. })));
 }
+
+#[test]
+fn transfer_dialog_and_select_mode() {
+    assert_eq!(facts("transfer_dialog"), vec![Fact::TransferConfirm { count: Some(8), name: None }]);
+    let one = "0.2184 0.3502 0.7848 0.3738\tDo you want to transfer Wooloo\n0.2026 0.3821 0.8039 0.4084\tto the professor?\n";
+    assert_eq!(read("transfer_dialog", &parse_lines(one)), vec![Fact::TransferConfirm { count: None, name: Some("Wooloo".into()) }]);
+    assert_eq!(overpoke_core::screens::content_label(&parse_lines(one)), Some("transfer_dialog"));
+    let p = format!("{}/tests/fixtures/screen_storage_select.txt", env!("CARGO_MANIFEST_DIR"));
+    let f = read("storage_grid", &parse_lines(&std::fs::read_to_string(p).unwrap()));
+    assert!(f.contains(&Fact::SelectMode { selected: Some(7) }), "{f:?}");
+    assert!(f.contains(&Fact::GridCard { cp: 214, name: "XX00N72F953".into() }), "{f:?}");
+}
+
+/// ML Kit on multi-select storage merges neighbouring names into one line: each card must get
+/// the name in its own column (a wrong one would mark the wrong Pokémon as transferred).
+#[test]
+fn merged_grid_names_ml_kit() {
+    let ocr = "0.1104 0.3804 0.2396 0.4030\tcP214\n0.0583 0.4896 0.6208 0.5028\tXX0ON72F953 XX0OP4F4W51\n0.4271 0.3804 0.5542 0.4021\tCP 232\n0.7521 0.3804 0.8687 0.4049\tcP 301\n0.6854 0.4896 0.9438 0.5047\tXX00QD89Z67\n0.1104 0.5424 0.2375 0.5669\tCP605\n0.4271 0.5443 0.5604 0.5631\tcP 103\n0.7417 0.5424 0.8750 0.5669\tCp490\n0.0604 0.6525 0.9396 0.6667\tXX0OR688P49 XX0OD13CM36 XX00CE87Y64\n";
+    let cards: Vec<(u32, String)> = read("storage_grid", &parse_lines(ocr))
+        .into_iter()
+        .filter_map(|f| if let Fact::GridCard { cp, name } = f { Some((cp, name)) } else { None })
+        .collect();
+    for want in [(214, "XX0ON72F953"), (232, "XX0OP4F4W51"), (301, "XX00QD89Z67"), (605, "XX0OR688P49"), (103, "XX0OD13CM36"), (490, "XX00CE87Y64")] {
+        assert!(cards.contains(&(want.0, want.1.into())), "{want:?} in {cards:?}");
+    }
+}

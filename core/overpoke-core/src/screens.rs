@@ -42,6 +42,10 @@ pub enum Fact {
     /// A medal page: name, current progress (km medals have decimals) and the next goal. `goal`
     /// is `None` when the medal is complete (only the number is shown).
     Medal { name: String, progress: f64, goal: Option<u32> },
+    /// "Do you want to transfer 8 Pokémon to the professor?" (`count`), or one Pokémon by name.
+    TransferConfirm { count: Option<u32>, name: Option<String> },
+    /// Storage in multi-select mode ("SELECT ALL"), with the number on "TRANSFER (7)".
+    SelectMode { selected: Option<u32> },
     BuddyHistory {
         species: String,
         days: Option<u32>,
@@ -382,12 +386,23 @@ pub fn storage_grid(lines: &[Line]) -> Vec<Fact> {
         if !(10..=10000).contains(&cp) {
             continue;
         }
+        // The name line below: in this card's column, or a wide line running across it (ML Kit
+        // merges the names of neighbouring cards: "XX0OR688P49 XX0OD13CM36 XX00CE87Y64").
         let name = lines
             .iter()
-            .filter(|n| n.t > c.b && n.t < c.b + 0.12 && (n.cx() - c.cx()).abs() < 0.1 && n.b < 0.985)
+            .filter(|n| n.t > c.b && n.t < c.b + 0.12 && n.b < 0.985 && ((n.cx() - c.cx()).abs() < 0.1 || (n.r - n.l > 0.45 && n.l - 0.02 <= c.cx() && c.cx() <= n.r + 0.02)))
             .min_by(|a, b| a.t.total_cmp(&b.t));
         if let Some(n) = name {
-            let t = n.text.trim().trim_start_matches(|ch: char| !ch.is_alphanumeric()).trim().to_string();
+            let words: Vec<&str> = n.text.split_whitespace().collect();
+            let text = if n.r - n.l > 0.45 && words.len() >= 2 {
+                // One word per column, in screen order: take the one in this card's column.
+                let k = words.len() as f32;
+                let i = (((c.cx() - n.l) / (n.r - n.l)) * k).floor().clamp(0.0, k - 1.0) as usize;
+                words[i].to_string()
+            } else {
+                n.text.clone()
+            };
+            let t = text.trim().trim_start_matches(|ch: char| !ch.is_alphanumeric()).trim().to_string();
             if !t.is_empty() && !t.to_uppercase().starts_with("CP") {
                 out.push(Fact::GridCard { cp, name: t });
             }
@@ -600,6 +615,33 @@ pub fn medal_detail(lines: &[Line]) -> Vec<Fact> {
     vec![Fact::Medal { name, progress, goal }]
 }
 
+/// The transfer confirmation: "Do you want to transfer 8 / Pokémon to the professor?" (the
+/// sentence wraps over two lines) or "… transfer Wooloo to the professor?".
+pub fn transfer_dialog(lines: &[Line]) -> Vec<Fact> {
+    let Some(i) = lines.iter().position(|l| up(&l.text).contains("WANT TO TRANSFER")) else { return vec![] };
+    let first = &lines[i];
+    let next = lines.iter().filter(|o| o.t > first.t && o.t - first.b < 0.02).min_by(|a, b| a.t.total_cmp(&b.t));
+    let sentence = format!("{} {}", first.text.trim(), next.map(|n| n.text.trim()).unwrap_or(""));
+    let Some(rest) = sentence.split_once("transfer ").map(|(_, r)| r) else { return vec![] };
+    let Some((what, _)) = rest.split_once(" to the professor") else { return vec![] };
+    let what = what.trim();
+    let count = what.strip_suffix("Pokémon").or_else(|| what.strip_suffix("Pokemon")).and_then(|n| n.trim().parse::<u32>().ok());
+    let name = if count.is_some() { None } else { Some(what.to_string()) };
+    vec![Fact::TransferConfirm { count, name }]
+}
+
+/// Multi-select mode in storage: "SELECT ALL" at the top, "TRANSFER (n)" at the bottom.
+pub fn select_mode(lines: &[Line]) -> Option<Fact> {
+    if !lines.iter().any(|l| l.t < 0.1 && up(&l.text).replace(' ', "") == "SELECTALL") {
+        return None;
+    }
+    let selected = lines.iter().find_map(|l| {
+        let t = up(&l.text);
+        t.trim().strip_prefix("TRANSFER").and_then(|r| r.trim().trim_start_matches('(').trim_end_matches(')').trim().parse::<u32>().ok())
+    });
+    Some(Fact::SelectMode { selected })
+}
+
 /// The screen a page really is, judged by its text (more reliable than the thumbnail classifier
 /// for pages whose look varies a lot: a friend's buddy, team colour and background). Never a
 /// Pokémon detail page: that one stays with the classifier.
@@ -610,6 +652,9 @@ pub fn content_label(lines: &[Line]) -> Option<&'static str> {
     }
     if has("FRIENDSHIPLEVEL") || has("REMOVEFRIEND") || (has("SENDGIFT") && has("TRADE") && has("TOTALACTIVITY")) {
         return Some("friend_profile");
+    }
+    if has("TOTHEPROFESSOR") && has("WANTTOTRANSFER") {
+        return Some("transfer_dialog");
     }
     if has("TOTALGYMACTIVITY") {
         return Some("gym_detail");
@@ -638,9 +683,11 @@ pub fn read(label: &str, lines: &[Line]) -> Vec<Fact> {
         "gym_badges" => gym_badges(lines),
         "buddy_history" => buddy_history(lines),
         "medal_detail" => medal_detail(lines),
+        "transfer_dialog" => transfer_dialog(lines),
         "storage_grid" | "storage_search" => {
             let mut v = storage_grid(lines);
             v.extend(storage_search(lines));
+            v.extend(select_mode(lines));
             v
         }
         _ => vec![],

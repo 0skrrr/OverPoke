@@ -179,3 +179,15 @@ fn gym_badge_tiers() {
     assert_eq!(tier("gold"), Some(3));
     assert_eq!(tier("none"), Some(0));
 }
+
+/// Multi-select storage: the green-tinted (selected) cards on a real frame.
+#[test]
+fn storage_selection() {
+    use overpoke_core::badges::grid_selection;
+    let dir = env!("CARGO_MANIFEST_DIR");
+    let img = image::open(format!("{dir}/tests/fixtures/storage_select.png")).unwrap().to_rgba8();
+    let (w, h) = img.dimensions();
+    let l = overpoke_core::detail::parse_lines(&std::fs::read_to_string(format!("{dir}/tests/fixtures/screen_storage_select.txt")).unwrap());
+    let sel: Vec<u32> = grid_selection(img.as_raw(), w as usize, h as usize, w as usize * 4, 4, &l).into_iter().filter(|x| x.1).map(|x| x.0).collect();
+    assert_eq!(sel, vec![214, 301, 103, 746, 500]);
+}

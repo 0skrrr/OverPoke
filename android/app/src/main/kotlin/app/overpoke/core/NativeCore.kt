@@ -46,6 +46,9 @@ object NativeCore {
     /** Tracker facts (counters, friends, gifts, items, eggs, stats) for a classified screen: JSON array. */
     @JvmStatic external fun scanFacts(label: String, ocr: String): String
 
+    /** Multi-select storage: `[[cp, selected], …]` per card from the card tint. */
+    @JvmStatic external fun gridSelection(ocr: String, buffer: ByteBuffer, width: Int, height: Int, rowStride: Int, pixelStride: Int): String
+
     /** The screen a page really is, judged by its text; "" = trust the classifier. */
     @JvmStatic external fun contentLabel(ocr: String): String
 

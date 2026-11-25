@@ -58,6 +58,8 @@ class DebugScanActivity : Activity() {
                     val real = NativeCore.contentLabel(lines).ifEmpty { label }
                     val facts = org.json.JSONArray(NativeCore.scanFacts(real, lines))
                     if (real == "friend_profile") app.overpoke.capture.FriendLevel.fill(ocr, scaled, lines, facts)
+                    val pxb = java.nio.ByteBuffer.allocateDirect(scaled.byteCount).also { scaled.copyPixelsToBuffer(it) }
+                    app.overpoke.capture.Transfers.enrich(facts, lines, pxb, scaled.width, scaled.height, scaled.rowBytes, 4, null)
                     if (real == "gym_detail") {
                         val px = java.nio.ByteBuffer.allocateDirect(scaled.byteCount).also { scaled.copyPixelsToBuffer(it) }
                         val tier = NativeCore.gymTier(lines, px, scaled.width, scaled.height, scaled.rowBytes, 4)

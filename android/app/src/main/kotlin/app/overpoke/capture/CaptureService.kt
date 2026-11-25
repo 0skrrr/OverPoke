@@ -28,6 +28,9 @@ import android.widget.TextView
 import app.overpoke.core.FrameResult
 import app.overpoke.core.NativeCore
 import app.overpoke.data.FactsStore
+import app.overpoke.data.TransferWatch
+import app.overpoke.data.optIntOrNull
+import app.overpoke.data.optStringOrNull
 import app.overpoke.data.PokemonStore
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -159,6 +162,10 @@ class CaptureService : Service() {
             if (label in ROCKET_LABELS) lastRocketSeen = now
             // Forget the current Pokémon only when really leaving its page (a mislabelled frame of
             // the same page, e.g. "egg_detail", must not wipe it), or after 5 minutes.
+            if (res.known && TransferWatch.waiting()) {
+                if (label == "map" || label == "main_menu") app.overpoke.data.Db.get(this).writableDatabase.let { TransferWatch.onDone(it, System.currentTimeMillis()) }
+                if (label == DETAIL) TransferWatch.onDetailPage()
+            }
             if (res.known && label in LEAVE_LABELS) current = null
             current?.let { if (SystemClock.uptimeMillis() - it.at > 5 * 60_000) current = null }
             // Screens worth reading: scan once each time one settles (new Pokémon, swipe,
@@ -377,10 +384,14 @@ class CaptureService : Service() {
         main.post { bubble?.text = summary }
     }
 
+    private fun org.json.JSONArray.toListOfObjects() = (0 until length()).map { getJSONObject(it) }
+
     /** Reads and saves a tracker screen from text already read off `bmp`. Returns the bubble text. */
     private fun trackerSummary(image: android.media.Image, bmp: Bitmap, label: String, text: String): String {
             val facts = org.json.JSONArray(NativeCore.scanFacts(label, text))
             if (label == "friend_profile") FriendLevel.fill(ocr, bmp, text, facts)
+            val plane = image.planes[0]
+            Transfers.enrich(facts, text, plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride, current?.rowId)
             // Gym badge tier is the frame colour: read from this frame's pixels.
             if (label == "gym_detail" && facts.length() > 0) {
                 val plane = image.planes[0]
@@ -497,7 +508,7 @@ class CaptureService : Service() {
         private val SCAN_LABELS = setOf(
             DETAIL, APPRAISAL, ENCOUNTER, "weather", "tags", "friends_list", "friend_profile", "gift_open", "items", "eggs",
             "egg_detail", "profile_me", "storage_grid", "storage_search", "tag_assign",
-            "gym_detail", "gym_badges", "buddy_history",
+            "gym_detail", "gym_badges", "buddy_history", "dialog",
         )
 
         fun start(ctx: Context, resultCode: Int, data: Intent) {

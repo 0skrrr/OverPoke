@@ -268,6 +268,8 @@ pub fn scan_facts(label: &str, ocr: &str) -> String {
                 "kind": "gymBadge", "name": name, "victories": victories, "timeDefended": time_defended,
                 "treats": treats, "defending": defending,
             }),
+            Fact::TransferConfirm { count, name } => json!({ "kind": "transferConfirm", "count": count, "name": name }),
+            Fact::SelectMode { selected } => json!({ "kind": "selectMode", "selected": selected }),
             Fact::Medal { name, progress, goal } => json!({ "kind": "medal", "name": name, "progress": progress, "goal": goal }),
             Fact::GymName { name, truncated } => json!({ "kind": "gymName", "name": name, "truncated": truncated }),
             Fact::BuddyHistory { species, days, last_together, caught_date, caught_place, activities } => {
@@ -476,4 +478,10 @@ pub fn gym_tier(ocr: &str, px: Pixels) -> i32 {
 /// What a page really is by its text ("" = leave it to the classifier). See `screens::content_label`.
 pub fn content_label(ocr: &str) -> String {
     overpoke_core::screens::content_label(&overpoke_core::detail::parse_lines(ocr)).unwrap_or("").to_string()
+}
+
+/// Multi-select storage: `[[cp, selected], …]` per card, from the card tint.
+pub fn grid_selection(ocr: &str, px: Pixels) -> String {
+    let lines = overpoke_core::detail::parse_lines(ocr);
+    json!(overpoke_core::badges::grid_selection(px.buf, px.width, px.height, px.stride, px.pixel_stride, &lines)).to_string()
 }
