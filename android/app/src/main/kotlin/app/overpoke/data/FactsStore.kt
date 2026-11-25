@@ -253,8 +253,12 @@ object FactsStore {
         return if (id != null) {
             db.update("pokemon", ContentValues().apply { put("last_seen", now) }, "id = ?", arrayOf(id.toString()))
             id
+        } else if (species == null) {
+            // A card showing a nickname says neither the species nor which Pokémon it is, and OCR
+            // reads nicknames differently each time: creating one here made hundreds of ghosts.
+            // It's added when its detail page is opened.
+            null
         } else {
-            // Nicknamed cards: species unknown ("?") until the detail page is opened once.
             db.insert("pokemon", null, ContentValues().apply {
                 put("species_id", species ?: UNKNOWN_SPECIES)
                 if (species == null) put("nickname", f.getString("name"))

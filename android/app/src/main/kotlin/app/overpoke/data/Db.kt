@@ -38,10 +38,29 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
         if (oldVersion < 9) exec(db, MIGRATION_9)
         if (oldVersion < 10) exec(db, MIGRATION_10)
         if (oldVersion < 11) exec(db, MIGRATION_11)
+        if (oldVersion < 12) exec(db, MIGRATION_12)
     }
 
     private fun exec(db: SQLiteDatabase, sql: String) =
         sql.split(";").map { it.trim() }.filter { it.isNotEmpty() }.forEach(db::execSQL)
+
+    /**
+     * A consistent copy of the whole database in OverPoke's own folder on the phone
+     * (Android/data/app.overpoke/files/export), for backups and for checking the data on a
+     * computer. Nothing is sent anywhere.
+     */
+    fun exportCopy(ctx: Context): java.io.File {
+        val dir = java.io.File(ctx.getExternalFilesDir(null), "export").apply { mkdirs() }
+        val out = java.io.File(dir, "overpoke.db")
+        // SQLite creates its files owner-only; build the copy privately, then copy it over as a
+        // normal file (like the audit pictures) so it can be read over USB.
+        val tmp = java.io.File(ctx.cacheDir, "export.db").apply { delete() }
+        writableDatabase.execSQL("VACUUM INTO '" + tmp.absolutePath.replace("'", "''") + "'")
+        out.delete()
+        tmp.copyTo(out, overwrite = true)
+        tmp.delete()
+        return out
+    }
 
     /** Row counts per tracker table, for the overview screen. */
     fun counts(): Map<String, Long> = readableDatabase.let { db ->
@@ -52,7 +71,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
     }
 
     companion object {
-        private const val VERSION = 11
+        private const val VERSION = 12
 
         /** v2: detail-page scans — fingerprint (weight/height) and IV ambiguity. */
         private val MIGRATION_2 = """
@@ -157,6 +176,32 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
             DELETE FROM pokemon_event WHERE pokemon_id IN (SELECT id FROM dup);
             DELETE FROM pokemon WHERE id IN (SELECT id FROM dup);
             DROP TABLE dup
+        """.trimIndent()
+
+        /**
+         * v12: storage cards with a nickname used to create a "?" Pokémon each time OCR read the
+         * nickname a little differently (hundreds of ghosts). Remove those without an OverPoke ID,
+         * and merge Pokémon saved twice with the same species, weight and height (keep the one
+         * with the OverPoke ID).
+         */
+        private val MIGRATION_12 = """
+            CREATE TEMP TABLE pairs AS
+              SELECT b.id AS drop_id, a.id AS keep_id FROM pokemon a JOIN pokemon b
+                ON a.species_id = b.species_id AND a.weight = b.weight AND a.height = b.height AND a.id < b.id
+               AND a.gone_at IS NULL AND b.gone_at IS NULL
+               WHERE b.oid IS NULL
+              UNION
+              SELECT a.id, b.id FROM pokemon a JOIN pokemon b
+                ON a.species_id = b.species_id AND a.weight = b.weight AND a.height = b.height AND a.id < b.id
+               AND a.gone_at IS NULL AND b.gone_at IS NULL
+               WHERE a.oid IS NULL AND b.oid IS NOT NULL;
+            INSERT OR IGNORE INTO pokemon_tag (pokemon_id, tag) SELECT p.keep_id, t.tag FROM pairs p JOIN pokemon_tag t ON t.pokemon_id = p.drop_id;
+            CREATE TEMP TABLE junk AS SELECT id FROM pokemon WHERE species_id = '?' AND oid IS NULL UNION SELECT drop_id FROM pairs;
+            DELETE FROM pokemon_tag WHERE pokemon_id IN (SELECT id FROM junk);
+            DELETE FROM pokemon_event WHERE pokemon_id IN (SELECT id FROM junk);
+            DELETE FROM pokemon WHERE id IN (SELECT id FROM junk);
+            DROP TABLE junk;
+            DROP TABLE pairs
         """.trimIndent()
 
         @Volatile private var instance: Db? = null

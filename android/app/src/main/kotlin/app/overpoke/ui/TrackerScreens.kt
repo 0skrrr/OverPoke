@@ -241,6 +241,13 @@ fun CaptureScreen(modifier: Modifier) {
             }
         }, Modifier.fillMaxWidth()) { Text(if (Settings.canDrawOverlays(ctx)) "Start OverPoke" else "Allow overlay first") }
         OutlinedButton(onClick = { MainActivity.stopCapture(activity) }, Modifier.fillMaxWidth()) { Text("Stop") }
+        androidx.compose.material3.TextButton(onClick = {
+            Thread {
+                val msg = runCatching { app.overpoke.data.Db.get(ctx).exportCopy(ctx) }
+                    .fold({ "Saved a copy: Android/data/app.overpoke/files/export/overpoke.db" }, { "Export failed: ${it.message}" })
+                activity.runOnUiThread { android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show() }
+            }.start()
+        }, Modifier.fillMaxWidth()) { Text("Export a copy of the database") }
 
         Section("Activity") {
             val log = remember { app.overpoke.capture.ActivityLog.recent(30) }
