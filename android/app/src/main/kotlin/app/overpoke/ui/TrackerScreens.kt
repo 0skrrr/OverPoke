@@ -8,6 +8,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,48 +46,121 @@ import app.overpoke.core.NativeCore
 import app.overpoke.data.Db
 
 private data class OwnedRow(
-    val species: String, val nickname: String?, val cp: Int, val iv: String?, val percent: Int?,
-    val exact: Boolean, val level: Double?, val lucky: Boolean, val tags: String?,
-    val options: Int, val minPct: Int?, val maxPct: Int?, val suggested: String?,
-)
+    val species: String, val speciesId: String, val dex: Int, val nickname: String?, val cp: Int,
+    val ivA: Int?, val ivD: Int?, val ivS: Int?, val exact: Boolean, val level: Double?,
+    val lucky: Boolean, val shadow: Boolean, val tags: String?, val options: Int, val minPct: Int?, val maxPct: Int?,
+    val suggested: String?, val purpose: String?, val lastSeen: Long,
+) {
+    val pct: Int? get() = if (ivA != null && exact) ((ivA + ivD!! + ivS!!) * 100 + 22) / 45 else maxPct
+    val named: Boolean get() = suggested != null && nickname != null &&
+        app.overpoke.data.Fuzzy.norm(nickname) == app.overpoke.data.Fuzzy.norm(suggested)
+}
+
+private enum class SortBy(val label: String) { Recent("Recent"), Iv("IV %"), Cp("CP"), Name("Name"), Dex("Dex #"), Purpose("Purpose") }
+
+private val PURPOSES = listOf("P" to "PP", "R" to "RR", "H" to "HH", "C" to "CC", "X" to "XX", "Q" to "QQ", "T" to "TT", "B" to "BB")
 
 @Composable
 fun CollectionScreen(modifier: Modifier) {
     val ctx = LocalContext.current
-    val names = remember { Dex.all.associate { it.id to it.name } }
-    val rows = remember {
+    val dex = remember { Dex.all.associateBy { it.id } }
+    val all = remember {
         Db.get(ctx).readableDatabase.rawQuery(
-            """SELECT p.species_id, p.nickname, p.cp, p.iv_atk, p.iv_def, p.iv_sta, p.iv_exact, p.level, p.lucky,
+            """SELECT p.species_id, p.nickname, p.cp, p.iv_atk, p.iv_def, p.iv_sta, p.iv_exact, p.level, p.lucky, p.shadow,
                       (SELECT group_concat(tag, ' · ') FROM pokemon_tag t WHERE t.pokemon_id = p.id),
-                      p.iv_candidates, p.iv_min_pct, p.iv_max_pct, p.suggested_name
-               FROM pokemon p WHERE p.gone_at IS NULL ORDER BY p.last_seen DESC""",
+                      p.iv_candidates, p.iv_min_pct, p.iv_max_pct, p.suggested_name, p.purpose, p.last_seen
+               FROM pokemon p WHERE p.gone_at IS NULL""",
             null,
         ).use { c ->
             buildList {
                 while (c.moveToNext()) {
-                    val hasIv = !c.isNull(3)
+                    val id = c.getString(0)
+                    val row = dex[id]
                     add(
                         OwnedRow(
-                            names[c.getString(0)] ?: if (c.getString(0) == "?") "species unknown" else c.getString(0),
+                            row?.name ?: if (id == "?") "species unknown" else id, id, row?.dex ?: 9999,
                             c.getString(1), c.getInt(2),
-                            if (hasIv) "${c.getInt(3)}/${c.getInt(4)}/${c.getInt(5)}" else null,
-                            if (hasIv) ((c.getInt(3) + c.getInt(4) + c.getInt(5)) * 100 / 45) else null,
-                            c.getInt(6) == 1, if (c.isNull(7)) null else c.getDouble(7), c.getInt(8) == 1, c.getString(9),
-                            c.getInt(10), if (c.isNull(11)) null else Math.round(c.getDouble(11)).toInt(),
+                            if (c.isNull(3)) null else c.getInt(3), if (c.isNull(4)) null else c.getInt(4), if (c.isNull(5)) null else c.getInt(5),
+                            c.getInt(6) == 1, if (c.isNull(7)) null else c.getDouble(7), c.getInt(8) == 1, c.getInt(9) == 1,
+                            c.getString(10), c.getInt(11),
                             if (c.isNull(12)) null else Math.round(c.getDouble(12)).toInt(),
-                            c.getString(13),
+                            if (c.isNull(13)) null else Math.round(c.getDouble(13)).toInt(),
+                            c.getString(14), c.getString(15), c.getLong(16),
                         ),
                     )
                 }
             }
         }
     }
-    if (rows.isEmpty()) {
-        Empty(modifier, "No Pokémon saved yet", "Start Capture and open Pokémon GO. Every Pokémon whose details you open is saved here automatically.")
+    if (all.isEmpty()) {
+        Empty(modifier, "No Pokémon saved yet", "Start Capture and open Pokémon GO. Scroll your storage and open Pokémon: everything is saved here automatically.")
         return
     }
+    var q by rememberSaveable { mutableStateOf("") }
+    var sort by rememberSaveable { mutableStateOf(SortBy.Recent) }
+    var desc by rememberSaveable { mutableStateOf(true) }
+    var purposes by rememberSaveable { mutableStateOf(setOf<String>()) }
+    var onlyExact by rememberSaveable { mutableStateOf(false) }
+    var toRename by rememberSaveable { mutableStateOf(false) }
+    var onlyLucky by rememberSaveable { mutableStateOf(false) }
+    var onlyShadow by rememberSaveable { mutableStateOf(false) }
+    var unknownSp by rememberSaveable { mutableStateOf(false) }
+
+    val rows = remember(q, sort, desc, purposes, onlyExact, toRename, onlyLucky, onlyShadow, unknownSp) {
+        val t = q.trim().lowercase()
+        all.asSequence()
+            .filter { r ->
+                t.isEmpty() || listOfNotNull(r.species, r.nickname, r.suggested, r.tags, "cp${r.cp}").any { it.lowercase().contains(t) }
+            }
+            .filter { purposes.isEmpty() || it.purpose in purposes }
+            .filter { !onlyExact || it.exact }
+            .filter { !toRename || (it.suggested != null && !it.named) }
+            .filter { !onlyLucky || it.lucky }
+            .filter { !onlyShadow || it.shadow }
+            .filter { !unknownSp || it.speciesId == "?" }
+            .sortedWith(
+                when (sort) {
+                    SortBy.Recent -> compareBy { it.lastSeen }
+                    SortBy.Iv -> compareBy<OwnedRow> { it.pct ?: -1 }.thenBy { it.cp }
+                    SortBy.Cp -> compareBy { it.cp }
+                    SortBy.Name -> compareBy { (it.nickname ?: it.species).lowercase() }
+                    SortBy.Dex -> compareBy<OwnedRow> { it.dex }.thenBy { it.cp }
+                    SortBy.Purpose -> compareBy<OwnedRow> { it.purpose ?: "z" }.thenBy { -(it.pct ?: -1) }
+                },
+            )
+            .toList()
+            .let { if (desc) it.reversed() else it }
+    }
+
     LazyColumn(modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-        item { Text("${rows.size} Pokémon saved", Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.labelLarge) }
+        item {
+            androidx.compose.material3.OutlinedTextField(
+                q, { q = it }, Modifier.fillMaxWidth().padding(top = 8.dp),
+                placeholder = { Text("Search name, nickname, tag, cp123") }, singleLine = true,
+            )
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SortBy.entries.forEach { s ->
+                    androidx.compose.material3.FilterChip(sort == s, {
+                        if (sort == s) desc = !desc else { sort = s; desc = s != SortBy.Name && s != SortBy.Dex && s != SortBy.Purpose }
+                    }, { Text(s.label + if (sort == s) (if (desc) " ↓" else " ↑") else "") })
+                }
+            }
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                PURPOSES.forEach { (letter, label) ->
+                    androidx.compose.material3.FilterChip(letter in purposes, {
+                        purposes = if (letter in purposes) purposes - letter else purposes + letter
+                    }, { Text(label) })
+                }
+            }
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                androidx.compose.material3.FilterChip(onlyExact, { onlyExact = !onlyExact }, { Text("Exact IVs") })
+                androidx.compose.material3.FilterChip(toRename, { toRename = !toRename }, { Text("Needs new name") })
+                androidx.compose.material3.FilterChip(onlyLucky, { onlyLucky = !onlyLucky }, { Text("Lucky") })
+                androidx.compose.material3.FilterChip(onlyShadow, { onlyShadow = !onlyShadow }, { Text("Shadow") })
+                androidx.compose.material3.FilterChip(unknownSp, { unknownSp = !unknownSp }, { Text("Species unknown") })
+            }
+            Text("${rows.size} of ${all.size} Pokémon", Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.labelLarge)
+        }
         items(rows) { r ->
             Row(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
                 Column(Modifier.weight(1f)) {
@@ -94,7 +169,7 @@ fun CollectionScreen(modifier: Modifier) {
                         r.species + (r.level?.takeIf { r.exact }?.let { " · L$it" } ?: "") + (r.tags?.let { " · $it" } ?: ""),
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    r.suggested?.takeIf { it != r.nickname }?.let { name ->
+                    r.suggested?.takeIf { !r.named }?.let { name ->
                         Text(
                             "Name: $name  (tap to copy)",
                             style = MaterialTheme.typography.labelMedium,
@@ -110,11 +185,11 @@ fun CollectionScreen(modifier: Modifier) {
                 Column(horizontalAlignment = Alignment.End) {
                     Text("CP ${r.cp}", fontWeight = FontWeight.SemiBold)
                     val ivText = when {
-                        r.exact && r.iv != null -> "${r.iv}  ${r.percent}%"
+                        r.exact && r.ivA != null -> "${r.ivA}/${r.ivD}/${r.ivS}  ${r.pct}%"
                         r.minPct != null -> "${r.minPct}–${r.maxPct}% · ${r.options} options"
                         else -> "IVs: open its details"
                     }
-                    ivText?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    Text(ivText, style = MaterialTheme.typography.bodySmall)
                 }
             }
             HorizontalDivider()

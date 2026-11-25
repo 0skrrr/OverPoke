@@ -123,7 +123,7 @@ object PokemonStore {
         val name = scan.optString("speciesName")
         val summary = if (kept != null) {
             val (a, d, st) = kept!!
-            "$name $a/$d/$st ${(a + d + st) * 100 / 45}% (exact, kept)"
+            "$name $a/$d/$st ${((a + d + st) * 100 + 22) / 45}% (exact, kept)"
         } else if (best == null) name else {
             val iv = best.getJSONArray("iv")
             val range = if (exact) "%.0f%%".format(best.getDouble("percent"))

@@ -44,7 +44,11 @@ fun RaidsScreen(modifier: Modifier) {
         }
         return
     }
-    val rows = remember(q) { if (q.isBlank()) emptyList() else Dex.search(q).filter { "shadow" !in it.tags }.take(40) }
+    // Without a search: the usual raid bosses (legendaries, mythicals, ultra beasts, megas).
+    val rows = remember(q) {
+        if (q.isBlank()) Dex.all.filter { s -> "shadow" !in s.tags && s.tags.any { it in setOf("legendary", "mythical", "ultrabeast", "mega") } }
+        else Dex.search(q).filter { "shadow" !in it.tags }.take(60)
+    }
     LazyColumn(modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         item {
             Text("Raid helper", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.headlineSmall)
@@ -52,7 +56,8 @@ fun RaidsScreen(modifier: Modifier) {
                 "Pick the raid boss. OverPoke ranks your own saved Pokémon and copies a search that shows exactly the best 6 in the party picker.",
                 style = MaterialTheme.typography.bodySmall,
             )
-            OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().padding(vertical = 8.dp), placeholder = { Text("Boss name") }, singleLine = true)
+            OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().padding(vertical = 8.dp), placeholder = { Text("Boss name (any Pokémon)") }, singleLine = true)
+            if (q.isBlank()) Text("Legendary, mythical, ultra beast and mega bosses", style = MaterialTheme.typography.labelLarge)
         }
         items(rows, key = { it.id }) { s ->
             Row(Modifier.fillMaxWidth().clickable { boss = s.id }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {

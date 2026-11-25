@@ -241,6 +241,15 @@ class CaptureService : Service() {
     private data class Current(val rowId: Long, val speciesId: String, val speciesName: String, val summary: String, val at: Long)
     @Volatile private var current: Current? = null
 
+    /**
+     * Nothing identifiable on this frame. Usually a transition (page fading, swipe in progress):
+     * keep showing the Pokémon recognised moments ago instead of a scary "couldn't read".
+     */
+    private fun stillShowing(): String {
+        val c = current
+        return if (c != null && SystemClock.uptimeMillis() - c.at < 15_000) "● ${c.summary}" else "● couldn't read this Pokémon"
+    }
+
     private fun speciesName(id: String) =
         runCatching { org.json.JSONObject(NativeCore.speciesDetail(id)).getString("name") }.getOrDefault(id)
 
@@ -271,13 +280,13 @@ class CaptureService : Service() {
             val w = if (p.isNull("weight")) null else p.getString("weight")
             val h = if (p.isNull("height")) null else p.getString("height")
             val found = if (w != null && h != null) PokemonStore.findByFingerprint(this, sp, w, h) else null
-            if (found == null) return "● couldn't read this Pokémon"
+            if (found == null) return stillShowing()
             remember(found.first, found.second, "recognised")
             c = current!!
             s = org.json.JSONObject(NativeCore.scanScrolled(lines, c.speciesId).takeIf { it != "null" } ?: return "● ${c.summary}")
-            if (!s.getBoolean("consistent")) return "● couldn't read this Pokémon"
+            if (!s.getBoolean("consistent")) return stillShowing()
         }
-        val cur = c ?: return "● couldn't read this Pokémon"
+        val cur = c ?: return stillShowing()
         val sc = s ?: return "● ${cur.summary}"
         val parts = buildList {
             if (sc.getJSONArray("moves").length() > 0) add("moves")

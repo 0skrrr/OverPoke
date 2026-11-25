@@ -135,3 +135,13 @@ fn scrolled_sableye() {
     // The same page must not be accepted as a different species.
     assert!(!read_scrolled(g, &lines("detail_scrolled_082927"), "machamp").unwrap().consistent);
 }
+
+/// Staryu scrolled so far that the candy row sits at the top of the screen.
+#[test]
+fn scrolled_staryu_candy_near_top() {
+    use overpoke_core::detail::read_scrolled;
+    let s = read_scrolled(embedded().unwrap(), &lines("detail_scrolled_staryu"), "staryu").unwrap();
+    assert_eq!(s.page.candy.as_deref(), Some("STARYU"));
+    assert!(s.consistent);
+    assert_eq!(s.moves, vec!["Water Gun", "Bubble Beam"]);
+}

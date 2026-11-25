@@ -193,7 +193,10 @@ pub fn read_page(lines: &[Line]) -> DetailPage {
     // page has a mega-energy counter, so match by text rather than position.
     // Below the top ~22% (where "+3 CANDY" fly-ins appear after a catch); on a scrolled page the
     // candy row moves up to ~30%.
-    let mid = |l: &&Line| l.t > 0.22 && l.cx() > 0.3;
+    // The "+3 CANDY" fly-ins only appear on an unscrolled page, where the CP is visible; when the
+    // page is scrolled the candy row itself can be near the top.
+    let top_cut = if p.cp.is_some() { 0.22 } else { 0.0 };
+    let mid = |l: &&Line| l.t > top_cut && l.cx() > 0.3;
     for l in lines.iter().filter(mid) {
         let u = l.upper();
         if let Some(name) = u.strip_suffix(" CANDY") {
