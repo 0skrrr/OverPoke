@@ -38,12 +38,50 @@ impl Line {
     }
 }
 
+/// OCR sometimes returns Cyrillic or Greek letters that look exactly like Latin ones
+/// ("CР661" with a Cyrillic Р, "х8" with a Cyrillic х). Map those homoglyphs to Latin so every
+/// reader can match plain text. Accented Latin letters (Czech place names) are left alone.
+pub fn latinize(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            'А' | 'Α' => 'A',
+            'В' | 'Β' => 'B',
+            'С' | 'Ϲ' => 'C',
+            'Е' | 'Ε' => 'E',
+            'Н' | 'Η' => 'H',
+            'І' | 'Ι' => 'I',
+            'Ј' => 'J',
+            'К' | 'Κ' => 'K',
+            'М' | 'Μ' => 'M',
+            'Ν' => 'N',
+            'О' | 'Ο' => 'O',
+            'Р' | 'Ρ' => 'P',
+            'Ѕ' => 'S',
+            'Т' | 'Τ' => 'T',
+            'Х' | 'Χ' => 'X',
+            'У' | 'Υ' => 'Y',
+            'Ζ' => 'Z',
+            'а' => 'a',
+            'с' => 'c',
+            'е' => 'e',
+            'і' => 'i',
+            'ј' => 'j',
+            'о' | 'ο' => 'o',
+            'р' | 'ρ' => 'p',
+            'ѕ' => 's',
+            'х' | 'χ' => 'x',
+            'у' => 'y',
+            other => other,
+        })
+        .collect()
+}
+
 pub fn parse_lines(s: &str) -> Vec<Line> {
     s.lines()
         .filter_map(|line| {
             let (coords, text) = line.split_once('\t')?;
             let v: Vec<f32> = coords.split_whitespace().filter_map(|x| x.parse().ok()).collect();
-            (v.len() == 4).then(|| Line { l: v[0], t: v[1], r: v[2], b: v[3], text: text.trim().to_string() })
+            (v.len() == 4).then(|| Line { l: v[0], t: v[1], r: v[2], b: v[3], text: latinize(text.trim()) })
         })
         .collect()
 }
@@ -239,6 +277,11 @@ fn candidate_species(gd: &'static GameData, page: &DetailPage, species_hint: Opt
         if let Some(c) = &page.candy {
             let family = format!("FAMILY_{}", c.replace(['.', '\''], "").replace([' ', '-'], "_"));
             out = gd.species.iter().filter(|s| s.family == family).collect();
+            // Pokémon that never evolve (Sableye, Tauros, most legendaries) have no family in the
+            // data: the candy is named after the species itself.
+            if out.is_empty() {
+                out = gd.species_by_name(c);
+            }
         }
     }
     // Types narrow regional forms and nicknamed Pokémon.
@@ -341,6 +384,15 @@ pub fn resolve_with(gd: &'static GameData, lines: &[Line], ivs: Option<[u8; 3]>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cyrillic_lookalikes() {
+        // Real OCR of a Sableye page: "CР661" with a Cyrillic Р.
+        let l = parse_lines("0.36 0.05 0.57 0.09\tCР661\n");
+        assert_eq!(l[0].text, "CP661");
+        assert_eq!(latinize("х8"), "x8");
+        assert_eq!(latinize("Zlínský kraj, Veselá"), "Zlínský kraj, Veselá");
+    }
 
     #[test]
     fn parses_lines() {

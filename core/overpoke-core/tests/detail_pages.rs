@@ -107,3 +107,14 @@ fn shadow_cubone() {
     assert_eq!(sc.caught_date.as_deref(), Some("25/11/2026"));
     assert_eq!(sc.moves, vec!["Rock Smash", "Frustration"]);
 }
+
+/// Nicknamed Sableye: OCR returned "CР661" (Cyrillic Р) and Sableye has no evolution family.
+#[test]
+fn sableye_cyrillic_cp_no_family() {
+    let l = lines("detail_sableye_cyrillic");
+    let s = resolve(embedded().unwrap(), &l).unwrap();
+    assert_eq!(s.species.id, "sableye");
+    assert_eq!(s.page.cp, Some(661));
+    // Its old nickname says 13/13/15.
+    assert!(s.candidates.iter().any(|c| c.iv == Ivs { atk: 13, def: 13, sta: 15 }), "{:?}", s.candidates);
+}

@@ -5,6 +5,7 @@
 //! overpoke-tools eval  <labels.tsv> <image_dir>             leave-one-out accuracy
 //! overpoke-tools import <pvpoke.json> <pokeminers.json> <out.bin>  build game data
 //! overpoke-tools facts <label> <ocr.txt>                     print facts read from a screen
+//! overpoke-tools detail <ocr.txt>                             print what the detail-page reader sees
 //! overpoke-tools extend <templates.bin> <labels.tsv> <dir>  add labelled images to existing templates
 //! overpoke-tools eval-bin <templates.bin>                     leave-one-out accuracy of a template file
 //! ```
@@ -122,6 +123,14 @@ fn main() -> ExitCode {
             .map_err(|e| e.to_string())
             .and_then(|b| Classifier::from_bytes(&b).ok_or_else(|| "bad template file".to_string()))
             .map(|c| eval(&c)),
+        Some("detail") if args.len() == 3 => std::fs::read_to_string(&args[2]).map_err(|e| e.to_string()).map(|t| {
+            let lines = overpoke_core::detail::parse_lines(&t);
+            println!("{:#?}", overpoke_core::detail::read_page(&lines));
+            match overpoke_core::gamedata::embedded().and_then(|g| overpoke_core::detail::resolve(g, &lines)) {
+                Some(s) => println!("RESOLVED {} · {} candidates · shadow {}", s.species.id, s.candidates.len(), s.shadow),
+                None => println!("UNRESOLVED"),
+            }
+        }),
         Some("facts") if args.len() == 4 => std::fs::read_to_string(&args[3]).map_err(|e| e.to_string()).map(|t| {
             let lines = overpoke_core::detail::parse_lines(&t);
             for f in overpoke_core::screens::read(&args[2], &lines) {
