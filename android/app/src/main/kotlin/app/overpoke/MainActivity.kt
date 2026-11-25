@@ -22,6 +22,7 @@ class MainActivity : ComponentActivity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
         }
         setContent { OverPokeApp() }
+        Thread { app.overpoke.data.PokemonStore.applyRuleUpdateOnce(this) }.start()
     }
 
     // While OverPoke's own screen is open the capture (if the whole screen is shared) would see

@@ -103,12 +103,23 @@ object PokemonStore {
                 // Same species, same exact IVs and same CP: the same Pokémon, even when its name and
                 // size couldn't be read (a frame caught mid-swipe between two Pokémon mixes them).
                 ?: best?.takeIf { exact && !scan.isNull("cp") }?.getJSONArray("iv")?.let { iv ->
+                    // With the types hidden (appraisal) a regional form can't be told apart: a
+                    // sibling form (Wooper / Paldean Wooper) with the same CP and IVs is the same one.
+                    val ids = if (scan.optBoolean("typesRead")) listOf(species) else forms(species)
                     db.rawQuery(
-                        """SELECT id, cp FROM pokemon WHERE species_id = ? AND cp = ? AND iv_exact = 1
-                             AND iv_atk = ? AND iv_def = ? AND iv_sta = ? AND gone_at IS NULL LIMIT 1""",
-                        arrayOf(species, scan.getInt("cp").toString(), iv.getInt(0).toString(), iv.getInt(1).toString(), iv.getInt(2).toString()),
+                        """SELECT id, cp FROM pokemon WHERE species_id IN (${ids.joinToString { "?" }})
+                             AND cp = ? AND iv_exact = 1 AND iv_atk = ? AND iv_def = ? AND iv_sta = ? AND gone_at IS NULL
+                           ORDER BY species_id = ? DESC LIMIT 1""",
+                        (ids + listOf(scan.getInt("cp").toString(), iv.getInt(0).toString(), iv.getInt(1).toString(), iv.getInt(2).toString(), species)).toTypedArray(),
                     ).use { c -> if (c.moveToFirst()) c.getLong(0) to c.getInt(1) else null }
                 }
+
+            // A species read with its types hidden never replaces one read with them visible.
+            if (existing != null && !scan.optBoolean("typesRead")) {
+                val stored = db.rawQuery("SELECT species_id FROM pokemon WHERE id = ?", arrayOf(existing.first.toString()))
+                    .use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                if (stored != null && stored != species && stored != UNKNOWN_SPECIES && formBase(stored) == formBase(species)) cv.remove("species_id")
+            }
 
             // Exact IVs (appraisal / OverPoke name) are never replaced by a vaguer reading.
             if (existing != null && !exact) {
@@ -150,11 +161,11 @@ object PokemonStore {
             // fingerprint (weight, height and CP all equal), made this week while the types were hidden (appraisal:
             // "Raichu" vs Alolan Raichu), were this Pokémon read as the wrong form: remove them.
             if (scan.optBoolean("typesRead") && weight != null && height != null && !scan.isNull("cp")) {
-                val base = species.substringBefore('_')
+                val siblings = forms(species).filter { it != species }
                 val stray = db.rawQuery(
-                    """SELECT id FROM pokemon WHERE id != ? AND weight = ? AND height = ? AND cp = ? AND species_id != ?
-                         AND (species_id = ? OR species_id LIKE ?) AND oid IS NULL AND first_seen > ?""",
-                    arrayOf(id.toString(), weight, height, scan.optInt("cp").toString(), species, base, base + "_%", (now - 7 * 86_400_000L).toString()),
+                    """SELECT id FROM pokemon WHERE id != ? AND weight = ? AND height = ? AND cp = ?
+                         AND species_id IN (${siblings.joinToString { "?" }}) AND oid IS NULL AND first_seen > ?""",
+                    (listOf(id.toString(), weight, height, scan.optInt("cp").toString()) + siblings + (now - 7 * 86_400_000L).toString()).toTypedArray(),
                 ).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
                 for (sid in stray) {
                     db.delete("pokemon_tag", "pokemon_id = ?", arrayOf(sid.toString()))
@@ -267,14 +278,19 @@ object PokemonStore {
         db.beginTransaction()
         try {
             db.rawQuery(
-                """SELECT id, oid, iv_atk, iv_def, iv_sta, COALESCE(great_rank, 0), COALESCE(ultra_rank, 0), COALESCE(flags, 0), suggested_name
+                """SELECT id, oid, iv_atk, iv_def, iv_sta, COALESCE(great_rank, 0), COALESCE(ultra_rank, 0), COALESCE(flags, 0), suggested_name, species_id
                    FROM pokemon WHERE iv_exact = 1 AND oid IS NOT NULL AND gone_at IS NULL
                      AND great_rank IS NOT NULL
                      AND NOT (purpose_locked = 1 AND suggested_name = nickname)""",  // older rows lack PvP ranks: rebuilt on their next scan; names the user edited stay theirs
                 null,
             ).use { c ->
+                val legendary = app.overpoke.ui.Dex.all.filter { "legendary" in it.tags || "mythical" in it.tags }.map { it.id }.toSet()
                 while (c.moveToNext()) {
-                    val r = buildName(db, c.getLong(0), c.getInt(1), c.getInt(2), c.getInt(3), c.getInt(4), c.getInt(5), c.getInt(6), c.getInt(7))
+                    // Rows saved before the legendary rule lack its flag: add it from the Pokédex.
+                    var flags = c.getInt(7)
+                    if (c.getString(9) in legendary) flags = flags or LEGENDARY_FLAG
+                    if (flags != c.getInt(7)) db.update("pokemon", ContentValues().apply { put("flags", flags) }, "id = ?", arrayOf(c.getLong(0).toString()))
+                    val r = buildName(db, c.getLong(0), c.getInt(1), c.getInt(2), c.getInt(3), c.getInt(4), c.getInt(5), c.getInt(6), flags)
                     if (r.getString("name") != c.getString(8)) changed++
                 }
             }
@@ -286,6 +302,31 @@ object PokemonStore {
     }
 
     @Volatile private var appContext: Context? = null
+
+    /** Regional-form suffixes in species ids (not "_" in general: mr_mime ≠ mr_rime). */
+    private val REGIONAL = listOf("_alolan", "_galarian", "_hisuian", "_paldean", "_aqua", "_blaze", "_combat")
+
+    /** "raichu_alolan" → "raichu", "wooper_paldean" → "wooper", "mr_rime" → "mr_rime". */
+    private fun formBase(id: String): String =
+        id.removeSuffix("_shadow").let { s -> REGIONAL.firstOrNull { s.endsWith(it) }?.let { s.removeSuffix(it) } ?: s }
+
+    /** The species and all its regional forms. */
+    private fun forms(id: String): List<String> = formBase(id).let { b -> listOf(b) + REGIONAL.map { b + it } }
+
+    /** naming::flag::LEGENDARY: a legendary or mythical species. */
+    private const val LEGENDARY_FLAG = 32
+
+    /**
+     * Once per rule change: rebuild suggested names so Pokémon named before it get the new
+     * purpose (e.g. a 69% Mew: XX → CC). They then show under "Needs new name".
+     */
+    fun applyRuleUpdateOnce(ctx: Context) {
+        val prefs = ctx.getSharedPreferences("overpoke", Context.MODE_PRIVATE)
+        if (prefs.getInt("rules_version", 0) >= 1) return
+        val n = reapplyRules(ctx)
+        prefs.edit().putInt("rules_version", 1).apply()
+        if (n > 0) app.overpoke.capture.ActivityLog.add("Legendary/mythical Pokémon are kept as CC now: $n need a new name (Collection → Needs new name)")
+    }
 
     private fun byOid(db: android.database.sqlite.SQLiteDatabase, oid: Int, species: String): Pair<Long, Int>? =
         db.rawQuery("SELECT id, cp FROM pokemon WHERE oid = ? AND (species_id = ? OR species_id = '$UNKNOWN_SPECIES')", arrayOf(oid.toString(), species))
@@ -315,6 +356,8 @@ object PokemonStore {
         if (scan.optBoolean("purified")) flags = flags or 4
         if (tags.any { "shiny" in it }) flags = flags or 8
         if (tags.any { "event" in it }) flags = flags or 16
+        // Legendary / mythical by the Pokédex (not the user's own "Legendary" tag).
+        if (scan.optBoolean("legendary")) flags = flags or LEGENDARY_FLAG
         db.update("pokemon", ContentValues().apply {
             put("great_rank", rank("great")); put("ultra_rank", rank("ultra")); put("flags", flags)
         }, "id = ?", arrayOf(id.toString()))

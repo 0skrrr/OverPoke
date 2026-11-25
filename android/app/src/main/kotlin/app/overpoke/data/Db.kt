@@ -37,6 +37,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
         if (oldVersion < 8) exec(db, MIGRATION_8)
         if (oldVersion < 9) exec(db, MIGRATION_9)
         if (oldVersion < 10) exec(db, MIGRATION_10)
+        if (oldVersion < 11) exec(db, MIGRATION_11)
     }
 
     private fun exec(db: SQLiteDatabase, sql: String) =
@@ -51,7 +52,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
     }
 
     companion object {
-        private const val VERSION = 10
+        private const val VERSION = 11
 
         /** v2: detail-page scans — fingerprint (weight/height) and IV ambiguity. */
         private val MIGRATION_2 = """
@@ -129,6 +130,24 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
             CREATE TEMP TABLE dup AS
               SELECT b.id AS id FROM pokemon a JOIN pokemon b
                 ON a.species_id = b.species_id AND a.cp = b.cp AND a.id < b.id
+               AND a.iv_exact = 1 AND b.iv_exact = 1
+               AND a.iv_atk = b.iv_atk AND a.iv_def = b.iv_def AND a.iv_sta = b.iv_sta
+               AND a.gone_at IS NULL AND b.gone_at IS NULL
+              WHERE b.first_seen > (strftime('%s','now') - 2 * 86400) * 1000
+                AND (b.nickname IS NULL OR b.suggested_name IS NULL OR b.nickname != b.suggested_name);
+            DELETE FROM pokemon_tag WHERE pokemon_id IN (SELECT id FROM dup);
+            DELETE FROM pokemon_event WHERE pokemon_id IN (SELECT id FROM dup);
+            DELETE FROM pokemon WHERE id IN (SELECT id FROM dup);
+            DROP TABLE dup
+        """.trimIndent()
+
+        /** v11: the same for a sibling form read while the types were hidden (Wooper / Paldean Wooper). */
+        private val MIGRATION_11 = """
+            CREATE TEMP TABLE dup AS
+              SELECT b.id AS id FROM pokemon a JOIN pokemon b
+                ON a.species_id != b.species_id AND a.cp = b.cp AND a.id < b.id
+               AND replace(replace(replace(replace(replace(replace(replace(a.species_id, '_alolan', ''), '_galarian', ''), '_hisuian', ''), '_paldean', ''), '_aqua', ''), '_blaze', ''), '_combat', '')
+                 = replace(replace(replace(replace(replace(replace(replace(b.species_id, '_alolan', ''), '_galarian', ''), '_hisuian', ''), '_paldean', ''), '_aqua', ''), '_blaze', ''), '_combat', '')
                AND a.iv_exact = 1 AND b.iv_exact = 1
                AND a.iv_atk = b.iv_atk AND a.iv_def = b.iv_def AND a.iv_sta = b.iv_sta
                AND a.gone_at IS NULL AND b.gone_at IS NULL

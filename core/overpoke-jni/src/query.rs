@@ -206,6 +206,8 @@ pub fn scan_screen(ocr: &str, px: Option<Pixels>, prefer: &str) -> String {
         "nickname": nickname, "cp": p.cp, "hp": p.hp, "hpMax": p.hp_max,
         "weight": p.weight, "height": p.height, "lucky": p.lucky, "shadow": s.shadow, "purified": s.purified,
         "typesRead": types_read,
+        // Legendary / mythical species (Pokédex data): kept as collection when nothing else applies.
+        "legendary": s.species.has(overpoke_core::gamedata::tag::LEGENDARY) || s.species.has(overpoke_core::gamedata::tag::MYTHICAL),
         "tags": p.tags, "tagsRead": p.tags_read, "favorite": favorite, "moves": s.moves, "stardustCost": p.stardust_cost,
         "candidates": c.len(),
         "ivs": c.iter().take(10).map(|x| json!({ "level": ivcalc::level_of(x.level_idx), "iv": [x.iv.atk, x.iv.def, x.iv.sta], "percent": x.iv.percent() })).collect::<Vec<_>>(),

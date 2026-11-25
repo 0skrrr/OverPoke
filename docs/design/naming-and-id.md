@@ -25,7 +25,7 @@ Examples (from the tests): `RRCWQFDET93L` (15/13/14 raid, 93%, lucky) · `PP0010
 Names from the first layout (`<ID><IVs><purpose><check><info>`, installed briefly on 25 Nov) are still read.
 
 ## Automatic purpose (thresholds are settings: Capture → Nicknames)
-In order: hundo/nundo → HH; Great or Ultra League rank ≤ *PvP limit* (50) → PP; IV % ≥ *raid minimum* (91) → RR; shiny/lucky/shadow/purified/event → CC (if "keep special" is on); IV % < *XX limit* (90, the user's choice) → XX (trade/transfer away); otherwise QQ. Trade and Buddy are only set by the user (`purpose_locked`). "Apply to Pokémon already named" rebuilds suggestions after changing the thresholds.
+In order: hundo/nundo → HH; Great or Ultra League rank ≤ *PvP limit* (50) → PP; IV % ≥ *raid minimum* (91) → RR; shiny/lucky/shadow/purified/event, or a legendary/mythical species by the Pokédex (not the user's own tags) → CC (if "keep special" is on); IV % < *XX limit* (90, the user's choice) → XX (trade/transfer away); otherwise QQ. Trade and Buddy are only set by the user (`purpose_locked`). "Apply to Pokémon already named" rebuilds suggestions after changing the thresholds.
 
 ## Changing the purpose by hand
 The user may rewrite the purpose letters in the game ("XX…" → "PP…"): that's their decision. The

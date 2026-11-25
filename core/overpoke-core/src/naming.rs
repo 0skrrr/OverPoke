@@ -80,6 +80,9 @@ pub mod flag {
     pub const PURIFIED: u32 = 4;
     pub const SHINY: u32 = 8;
     pub const EVENT: u32 = 16;
+    /// A legendary or mythical species (Pokédex data, not the user's tags): kept for the
+    /// collection when it has no other use. No letter in the name.
+    pub const LEGENDARY: u32 = 32;
 
     /// Order when not all fit: Shiny, Event, Shadow, Lucky, pUrified.
     pub(super) const LETTERS: [(u32, char); 5] = [(SHINY, 'S'), (EVENT, 'E'), (SHADOW, 'D'), (LUCKY, 'L'), (PURIFIED, 'U')];
@@ -276,6 +279,17 @@ mod tests {
         assert!(n.starts_with("PPCWQ0FF"), "{n}");
         assert!(n.ends_with("G3"), "{n}");
         assert!(n.chars().all(|c| c.is_ascii_alphanumeric()) && n.len() <= 12, "{n}");
+    }
+
+    #[test]
+    fn legendary_species_are_kept() {
+        // A 69% Mew: not PvP, not raid, below the XX limit, but legendary/mythical → CC.
+        let mew = input(11, 10, 10, Some(900), Some(900), flag::LEGENDARY);
+        assert_eq!(auto_purpose_with(&mew, &Rules::default()), Purpose::Collection);
+        // A good one still goes to its use first.
+        assert_eq!(auto_purpose_with(&input(15, 14, 14, Some(900), Some(900), flag::LEGENDARY), &Rules::default()), Purpose::Raid);
+        // No letter for it in the name.
+        assert!(!build(Purpose::Collection, &mew).contains('G'));
     }
 
     #[test]
