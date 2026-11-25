@@ -359,3 +359,16 @@ fn gym_defenders_on_the_today_tab() {
     assert!(!*complete);
     assert!(defenders.iter().any(|d| d.0.as_deref() == Some("LI")), "{defenders:?}");
 }
+
+/// ML Kit: the typed search box from the left edge ("< Q lucario") and the result count "a (3)".
+#[test]
+fn typed_species_search_ml_kit() {
+    let ocr = "0.4042 0.0452 0.5917 0.0621\tPOKÉMON\n0.4500 0.0744 0.5188 0.0876\ta (3)\n0.0833 0.1356 0.3667 0.1591\t< Q lucario\n0.3021 0.1987 0.7750 0.2100\tSHOW EVOLUTIONARY LINE\n";
+    assert!(read("storage_grid", &parse_lines(ocr)).contains(&Fact::StorageSearch { query: "lucario".into(), results: 3 }));
+}
+
+#[test]
+fn grid_cp_misread_as_ce() {
+    let ocr = "0.7292 0.2326 0.8917 0.2514\tce 1540\n0.7417 0.3390 0.8583 0.3512\t•TTSA\n";
+    assert!(read("storage_grid", &parse_lines(ocr)).contains(&Fact::GridCard { cp: 1540, name: "TTSA".into() }));
+}

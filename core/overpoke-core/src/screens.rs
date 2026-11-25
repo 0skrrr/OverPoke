@@ -172,8 +172,13 @@ pub fn storage_search(lines: &[Line]) -> Option<Fact> {
             return None;
         }
         let results = num(&count.text)? as u32;
-        let bar = lines.iter().filter(|l| l.t > 0.1 && l.t < 0.19).filter(centred).min_by(|a, b| a.t.total_cmp(&b.t))?;
-        let q = bar.text.trim().trim_start_matches(['Q', 'q', '🔍']).trim();
+        // The search box: centred when empty, "< Q lucario" from the left edge when typed in.
+        let bar = lines
+            .iter()
+            .filter(|l| l.t > 0.1 && l.t < 0.19 && !up(&l.text).contains("EVOLUTIONARY"))
+            .filter(|l| centred(l) || l.text.trim_start().starts_with(['<', 'Q', 'q', '🔍']))
+            .min_by(|a, b| a.t.total_cmp(&b.t))?;
+        let q = bar.text.trim().trim_start_matches(['<', ' ']).trim_start_matches(['Q', 'q', '🔍']).trim();
         if q.is_empty() || up(q) == "SEARCH" {
             return None;
         }
@@ -393,7 +398,11 @@ pub fn storage_grid(lines: &[Line]) -> Vec<Fact> {
     let mut out = Vec::new();
     for c in lines.iter().filter(|l| l.t > 0.17) {
         let compact: String = c.text.to_uppercase().chars().filter(|ch| !ch.is_whitespace()).collect();
-        let Some(rest) = compact.strip_prefix("CP") else { continue };
+        // "CP 1540", also as misread by ML Kit: "ce 1540", "CR1540".
+        let Some(rest) = compact.strip_prefix("CP").or_else(|| {
+            let mut ch = compact.chars();
+            (ch.next() == Some('C') && ch.next().is_some_and(|x| "ERF".contains(x))).then(|| &compact[2..])
+        }) else { continue };
         let Ok(cp) = rest.parse::<u32>() else { continue };
         if !(10..=10000).contains(&cp) {
             continue;

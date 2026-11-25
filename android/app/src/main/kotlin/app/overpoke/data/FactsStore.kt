@@ -70,6 +70,12 @@ object FactsStore {
                 }
             }
             if (eggs.isNotEmpty()) eggGrid(db, eggs, now)
+            // A search for one species: once every result has been seen, saved Pokémon of that
+            // species whose CP isn't among them no longer exist.
+            if (searchFact != null && searchTag == null) {
+                val cps = (0 until facts.length()).map { facts.getJSONObject(it) }.filter { it.getString("kind") == "gridCard" }.map { it.getInt("cp") }
+                SpeciesSweep.onSearch(db, searchFact.getString("query"), searchFact.getInt("results"), cps, now)
+            }
             // Storage in normal mode (cards shown, not selecting): a waiting transfer went through.
             val kinds = (0 until facts.length()).map { facts.getJSONObject(it).getString("kind") }
             if ("gridCard" in kinds && "selectMode" !in kinds && TransferWatch.waiting()) TransferWatch.onDone(db, now)
@@ -285,9 +291,9 @@ object FactsStore {
         val id = if (species != null) {
             // Two Pokémon of one species with the same CP: in a tag search, prefer the one with the tag.
             db.rawQuery(
-                """SELECT id FROM pokemon p WHERE species_id = ? AND cp = ? AND gone_at IS NULL
-                   ORDER BY EXISTS (SELECT 1 FROM pokemon_tag t WHERE t.pokemon_id = p.id AND t.tag = ?) DESC LIMIT 1""",
-                arrayOf(species, cp, tag ?: ""),
+                """SELECT id FROM pokemon p WHERE species_id IN (${PokemonStore.forms(species).joinToString { "?" }}) AND cp = ? AND gone_at IS NULL
+                   ORDER BY EXISTS (SELECT 1 FROM pokemon_tag t WHERE t.pokemon_id = p.id AND t.tag = ?) DESC, weight IS NULL, species_id = ? DESC LIMIT 1""",
+                (PokemonStore.forms(species) + listOf(cp, tag ?: "", species)).toTypedArray(),
             ).use { c -> if (c.moveToFirst()) c.getLong(0) else null }
         } else {
             Fuzzy.findByNickname(db, f.getString("name"), f.getInt("cp"))
@@ -437,3 +443,61 @@ const val UNKNOWN_SPECIES = "?"
 
 fun JSONObject.optStringOrNull(k: String): String? = if (isNull(k)) null else optString(k)
 fun JSONObject.optIntOrNull(k: String): Int? = if (isNull(k)) null else optInt(k)
+
+/**
+ * A storage search for one species ("dugtrio") lists every Pokémon of it, with the count in the
+ * header. Cards are collected while scrolling; when as many as the count have been seen, a saved
+ * Pokémon of that species whose CP isn't among them doesn't exist any more (transferred, evolved
+ * or a stale storage reading): it's marked gone, and comes back if it's ever seen again.
+ */
+object SpeciesSweep {
+    /** All species of the evolution families of `ids` (up through parents, down through evolutions). */
+    private fun family(ids: List<String>): List<String> {
+        val detail = { id: String -> runCatching { JSONObject(app.overpoke.core.NativeCore.speciesDetail(id)) }.getOrNull() }
+        val roots = ids.map { id ->
+            var cur = id
+            repeat(4) { detail(cur)?.optString("parent")?.takeIf { it.isNotEmpty() && it != "null" }?.let { cur = it } }
+            cur
+        }
+        val out = LinkedHashSet<String>()
+        val queue = ArrayDeque(roots)
+        while (queue.isNotEmpty() && out.size < 40) {
+            val id = queue.removeFirst()
+            if (!out.add(id)) continue
+            detail(id)?.optJSONArray("evolutions")?.let { a -> for (i in 0 until a.length()) queue.add(a.getString(i)) }
+        }
+        return (out + ids).distinct()
+    }
+
+    private class Session(val query: String, var at: Long) { val cps = HashMap<Int, Int>() ; var seenTotal = 0 }
+    private var session: Session? = null
+
+    fun onSearch(db: SQLiteDatabase, query: String, results: Int, cps: List<Int>, now: Long) {
+        val q = Fuzzy.norm(query)
+        val ids = app.overpoke.ui.Dex.all.filter { Fuzzy.norm(it.name.substringBefore(" (")) == q }.map { it.id }
+        if (ids.isEmpty() || results <= 0) return
+        val s = session?.takeIf { it.query == q && now - it.at < 120_000 } ?: Session(q, now).also { session = it }
+        s.at = now
+        // The most cards seen at once per CP (scrolling shows the same cards again).
+        cps.groupingBy { it }.eachCount().forEach { (cp, n) -> s.cps[cp] = maxOf(s.cps[cp] ?: 0, n) }
+        if (s.cps.values.sum() < results) return
+        data class Row(val id: Long, val cp: Int, val name: String, val named: Boolean, val species: String)
+        // The game's species search also lists the evolution family (a Riolu under "lucario").
+        val family = family(ids)
+        val rows = db.rawQuery(
+            "SELECT id, cp, COALESCE(nickname, species_id), oid IS NOT NULL, species_id FROM pokemon WHERE species_id IN (${family.joinToString { "?" }}) AND gone_at IS NULL AND cp > 0",
+            family.toTypedArray(),
+        ).use { c -> buildList { while (c.moveToNext()) add(Row(c.getLong(0), c.getInt(1), c.getString(2), c.getInt(3) == 1, c.getString(4))) } }
+        // Cards OverPoke doesn't know (a gym defender never read) are fine, but a misread CP must
+        // never retire a real one: a card whose CP is one digit off an entry's spares that entry.
+        val unknown = s.cps.keys.filter { cp -> rows.none { it.cp == cp } }.map { it.toString() }
+        val nearMiss = { cp: Int -> unknown.any { u -> Fuzzy.distance(u, cp.toString(), 1) <= 1 } }
+        // Only the searched species, and only readings without an OverPoke ID; named Pokémon
+        // leave through transfer tracking.
+        val gone = rows.filter { it.species in ids && !it.named && it.cp !in s.cps && !nearMiss(it.cp) }
+        if (gone.isEmpty()) return
+        for (g in gone) db.update("pokemon", ContentValues().apply { put("gone_at", now) }, "id = ?", arrayOf(g.id.toString()))
+        app.overpoke.capture.ActivityLog.add("Search \"$query\": not in storage any more: " + gone.joinToString { "${it.name} CP${it.cp}" })
+        session = null
+    }
+}

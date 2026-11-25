@@ -362,7 +362,7 @@ object PokemonStore {
      */
     fun cleanupDuplicatesOnce(ctx: Context) {
         val prefs = ctx.getSharedPreferences("overpoke", Context.MODE_PRIVATE)
-        if (prefs.getInt("cleanup_version", 0) >= 2) return
+        if (prefs.getInt("cleanup_version", 0) >= 3) return
         val db = Db.get(ctx).writableDatabase
         data class R(val id: Long, val species: String, val cp: Int, val w: String?, val h: String?, val oid: Int?, val iv: String?)
         val rows = db.rawQuery(
@@ -380,7 +380,10 @@ object PokemonStore {
                         // Same CP and the identical weight: the same Pokémon read as another species or form.
                         (n.cp == r.cp && eq(n.w, r.w) && (eq(n.h, r.h) || n.h == null || r.h == null)) ||
                         // CP covered (0): same species with a matching weight or height.
-                        (r.cp == 0 && n.species == r.species && (eq(n.w, r.w) || eq(n.h, r.h)))
+                        (r.cp == 0 && n.species == r.species && (eq(n.w, r.w) || eq(n.h, r.h))) ||
+                        // Seen only on a storage card ("Dugtrio"), and a regional form of it with
+                        // the same CP is named: that's the one (Alolan Dugtrio).
+                        (r.w == null && r.h == null && n.oid != null && n.cp == r.cp && n.species != r.species && n.species in forms(r.species))
                     )
             }
         }
@@ -404,7 +407,7 @@ object PokemonStore {
         } finally {
             db.endTransaction()
         }
-        prefs.edit().putInt("cleanup_version", 2).apply()
+        prefs.edit().putInt("cleanup_version", 3).apply()
         if (merged + removed > 0) app.overpoke.capture.ActivityLog.add("Cleanup: $merged duplicate(s) merged, $removed misread copies removed")
     }
 
@@ -416,7 +419,7 @@ object PokemonStore {
         id.removeSuffix("_shadow").let { s -> REGIONAL.firstOrNull { s.endsWith(it) }?.let { s.removeSuffix(it) } ?: s }
 
     /** The species and all its regional forms. */
-    private fun forms(id: String): List<String> = formBase(id).let { b -> listOf(b) + REGIONAL.map { b + it } }
+    fun forms(id: String): List<String> = formBase(id).let { b -> listOf(b) + REGIONAL.map { b + it } }
 
     /** naming::flag::LEGENDARY: a legendary or mythical species. */
     private const val LEGENDARY_FLAG = 32
@@ -494,7 +497,12 @@ object PokemonStore {
             )?.let { return it }
         }
         // A card first seen in the storage grid (species + CP, no fingerprint yet): upgrade it.
-        one("SELECT id, cp FROM pokemon WHERE species_id = ? AND cp = ? AND weight IS NULL AND gone_at IS NULL LIMIT 1", arrayOf(species, cp.toString()))
+        // (Any regional form: a storage card only says "Dugtrio", the page says Alolan.)
+        val fs = forms(species)
+        one(
+            "SELECT id, cp FROM pokemon WHERE species_id IN (${fs.joinToString { "?" }}) AND cp = ? AND weight IS NULL AND gone_at IS NULL LIMIT 1",
+            (fs + cp.toString()).toTypedArray(),
+        )
             ?.let { return it }
         val recent = System.currentTimeMillis() - RECENT_MS
         return one(
