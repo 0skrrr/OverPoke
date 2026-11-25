@@ -38,7 +38,9 @@ object PokemonStore {
         val weight = scan.str("weight")
         val height = scan.str("height")
         val ivs = scan.getJSONArray("ivs")
-        val exact = scan.getInt("candidates") == 1
+        // One solution left is exact, unless it contradicts the IVs in the Pokémon's own verified
+        // name (then a number on the page was misread and the one solution is wrong).
+        val exact = scan.getInt("candidates") == 1 && !scan.optBoolean("nameIvsRejected")
         val best = if (ivs.length() > 0) ivs.getJSONObject(0) else null
 
         val cv = ContentValues().apply {
@@ -259,9 +261,23 @@ object PokemonStore {
             } else if (exact && best != null) {
                 val oid = ensureOid(db, id, scannedOid)
                 suggestion = suggest(db, id, oid, best, scan)
-                // Named = its OverPoke name is on it with the purpose OverPoke holds for it.
-                alreadyNamed = scannedOid == oid && scan.str("namedPurpose") == purposeOf(db, id)
+                // Named = exactly its current OverPoke name is on it (an older ending, like a
+                // shiny S since untagged or another pattern, gets the new name offered).
+                alreadyNamed = scannedOid == oid && scan.str("namedPurpose") == purposeOf(db, id) &&
+                    scan.str("nickname")?.let { Fuzzy.nameKey(it) == Fuzzy.nameKey(suggestion!!.first) } == true
             } else if (kept != null) {
+                // Its verified OverPoke name carries other IVs than saved: the name came from an
+                // appraisal, the saved ones from a misread page. The name's are put back.
+                val nameIv = scan.optJSONArray("namedIv")?.takeIf { scannedOid != null && !edited && it.length() == 3 }
+                val ownOid = db.rawQuery("SELECT oid FROM pokemon WHERE id = ?", arrayOf(id.toString())).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getInt(0) else null }
+                if (nameIv != null && ownOid == scannedOid && Triple(nameIv.getInt(0), nameIv.getInt(1), nameIv.getInt(2)) != kept) {
+                    db.update("pokemon", ContentValues().apply {
+                        put("iv_atk", nameIv.getInt(0)); put("iv_def", nameIv.getInt(1)); put("iv_sta", nameIv.getInt(2))
+                    }, "id = ?", arrayOf(id.toString()))
+                    app.overpoke.capture.ActivityLog.add("${scan.optString("speciesName")}: IVs from its name ${nameIv.getInt(0)}/${nameIv.getInt(1)}/${nameIv.getInt(2)} put back (a misread had replaced them)")
+                    kept = Triple(nameIv.getInt(0), nameIv.getInt(1), nameIv.getInt(2))
+                    rebuildName(db, id)
+                }
                 // A pattern read (or learned) since the name was made: make it again.
                 if (pattern != patternBefore) rebuildName(db, id)
                 // IVs known from before (no appraisal this time): still offer its saved name if
@@ -270,7 +286,7 @@ object PokemonStore {
                     if (c.moveToFirst() && !c.isNull(0)) {
                         val want = c.getString(0)
                         val nick = scan.str("nickname")
-                        if ((scannedOid != null && scan.str("namedPurpose") == c.getString(1)) || (nick != null && Fuzzy.nameKey(nick) == Fuzzy.nameKey(want))) alreadyNamed = true
+                        if (nick != null && Fuzzy.nameKey(nick) == Fuzzy.nameKey(want)) alreadyNamed = true
                         else suggestion = want to (PURPOSE_NAMES[c.getString(1)] ?: "")
                     }
                 }
@@ -763,7 +779,10 @@ object PokemonStore {
         val iv = best.getJSONArray("iv")
         val pvp = scan.optJSONObject("pvp")
         val rank = { league: String -> pvp?.optJSONObject(league)?.optInt("rank", 0) ?: 0 }
-        val tags = scan.getJSONArray("tags").let { t -> List(t.length()) { t.getString(it).lowercase() } }
+        // The appraisal panel hides the tags: then the saved ones count (else a shiny's S would
+        // come and go between frames).
+        val tags = if (scan.optBoolean("tagsRead", true)) scan.getJSONArray("tags").let { t -> List(t.length()) { t.getString(it).lowercase() } }
+        else db.rawQuery("SELECT tag FROM pokemon_tag WHERE pokemon_id = ?", arrayOf(id.toString())).use { c -> buildList { while (c.moveToNext()) add(c.getString(0).lowercase()) } }
         var flags = 0
         if (scan.optBoolean("lucky")) flags = flags or 1
         if (scan.optBoolean("shadow")) flags = flags or 2

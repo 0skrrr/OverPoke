@@ -181,7 +181,11 @@ pub fn scan_screen(ocr: &str, px: Option<Pixels>, prefer: &str) -> String {
     let ivs = bars.or(strict.map(|n| [n.iv.atk, n.iv.def, n.iv.sta]));
     // Exact IVs should always fit CP/HP; if OCR/pixels disagree, fall back to none.
     let prefer = Some(prefer).filter(|p| !p.is_empty());
-    let s = detail::resolve_prefer(g, &lines, ivs, hint, prefer).or_else(|| detail::resolve_prefer(g, &lines, None, hint, prefer));
+    let first = detail::resolve_prefer(g, &lines, ivs, hint, prefer);
+    // The IVs of a verified OverPoke name don't fit what was read: something on the page was
+    // misread (CP, HP, stardust). Whatever is solved without them is never "exact".
+    let name_ivs_rejected = first.is_none() && bars.is_none() && strict.is_some();
+    let s = first.or_else(|| detail::resolve_prefer(g, &lines, None, hint, prefer));
     let Some(s) = s else { return "null".into() };
     let p = &s.page;
     let nickname = p.name.clone().filter(|n| is_real_nickname(n, &s.species.name));
@@ -229,6 +233,7 @@ pub fn scan_screen(ocr: &str, px: Option<Pixels>, prefer: &str) -> String {
         "patternFp": pattern_fp.filter(|_| vivillon::shows_pattern(&s.species.id)).map(|f| f.to_vec()),
         "patternNamed": nickname.as_deref().filter(|_| vivillon::shows_pattern(&s.species.id)).and_then(vivillon::pattern_by_name),
         "candidates": c.len(),
+        "nameIvsRejected": name_ivs_rejected,
         "ivs": c.iter().take(10).map(|x| json!({ "level": ivcalc::level_of(x.level_idx), "iv": [x.iv.atk, x.iv.def, x.iv.sta], "percent": x.iv.percent() })).collect::<Vec<_>>(),
         "minPercent": pct.iter().copied().fold(f32::MAX, f32::min),
         "maxPercent": pct.iter().copied().fold(f32::MIN, f32::max),
