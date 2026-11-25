@@ -56,6 +56,15 @@ object TagSync {
             .minByOrNull { it.second }?.first
     }
 
+    /**
+     * The XS / XL size badge sits among the tag chips; OCR also gives "XS)", "oxs", "xl".
+     * XXS / XXL stay: they're tags of the user's too.
+     */
+    fun isSizeBadge(name: String): Boolean {
+        val k = Fuzzy.norm(name)
+        return k == "xs" || k == "xl" || (k.length == 3 && (k.endsWith("xs") || k.endsWith("xl")) && k != "xxs" && k != "xxl")
+    }
+
     fun canonical(db: SQLiteDatabase, name: String): String {
         // Stray OCR punctuation at the edges ("XXL)" → "XXL").
         val t = name.trim().trim { !it.isLetterOrDigit() }.ifEmpty { name.trim() }

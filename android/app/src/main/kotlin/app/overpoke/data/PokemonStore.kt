@@ -138,7 +138,8 @@ object PokemonStore {
             }
             // The tag band was on screen: it's the full set, so tags no longer shown were removed.
             if (scan.optBoolean("tagsRead", true)) {
-                val tags = scan.getJSONArray("tags").let { t -> List(t.length()) { TagSync.canonical(db, t.getString(it)) } }.distinct()
+                val tags = scan.getJSONArray("tags").let { t -> List(t.length()) { TagSync.canonical(db, t.getString(it)) } }
+                    .filterNot(TagSync::isSizeBadge).distinct()
                 val before = db.rawQuery("SELECT tag FROM pokemon_tag WHERE pokemon_id = ?", arrayOf(id.toString()))
                     .use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
                 db.delete("pokemon_tag", "pokemon_id = ?", arrayOf(id.toString()))
