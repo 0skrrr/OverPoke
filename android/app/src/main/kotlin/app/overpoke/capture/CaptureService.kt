@@ -60,6 +60,8 @@ class CaptureService : Service() {
     private var minIntervalMs = ACTIVE_INTERVAL_MS
     private var lastLabel: String? = null
     private var lastUnknownSave = 0L
+    private var lastAudit = 0L
+    private var auditSaves = 0
 
     // Detail-page scanning: scan once each time a detail page settles (new Pokémon, swipe, power-up).
     private val ocr = Ocr()
@@ -134,7 +136,15 @@ class CaptureService : Service() {
                 Prefs.saveUnknown(this) && NativeCore.claimUnknownSave()
             ) {
                 lastUnknownSave = now
-                saveFrame(it, res)
+                saveFrame(it, res, UnknownFrames.dir(this), "unknown")
+            }
+
+            // Audit mode: one picture every 2 s, named with the label OverPoke assigned, so the
+            // classifier can be checked against what was really on screen.
+            if (now - lastAudit >= AUDIT_INTERVAL_MS && Prefs.audit(this)) {
+                lastAudit = now
+                saveFrame(it, res, AuditFrames.dir(this), "audit")
+                if (++auditSaves % 50 == 0) AuditFrames.trim(this)
             }
 
             val label = res.labelName
@@ -199,12 +209,11 @@ class CaptureService : Service() {
         main.post { bubble?.text = summary }
     }
 
-    private fun saveFrame(image: android.media.Image, res: FrameResult) {
+    private fun saveFrame(image: android.media.Image, res: FrameResult, dir: java.io.File, prefix: String) {
         val bmp = toBitmap(image)
-        val name = "unknown_%s_near-%s_d%d.jpg".format(
-            SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()), res.nearestName, res.distance,
+        val name = "%s_%s_%s_near-%s_d%d.jpg".format(
+            prefix, SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()), res.labelName, res.nearestName, res.distance,
         )
-        val dir = UnknownFrames.dir(this)
         java.io.File(dir, name).outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
         bmp.recycle()
     }
@@ -276,6 +285,7 @@ class CaptureService : Service() {
         private const val ACTIVE_INTERVAL_MS = 250L
         private const val IDLE_INTERVAL_MS = 2000L
         private const val UNKNOWN_SAVE_GAP_MS = 5000L
+        private const val AUDIT_INTERVAL_MS = 2000L
         private const val DETAIL = "pokemon_detail"
         private const val APPRAISAL = "appraisal"
         private const val SETTLE_MS = 1200L

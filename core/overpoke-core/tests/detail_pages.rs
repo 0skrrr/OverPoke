@@ -89,3 +89,21 @@ fn appraisal_bars_machamp() {
     let l = lines("appraisal_203359");
     assert_eq!(read_bars(img.as_raw(), w as usize, h as usize, w as usize * 4, 4, &l), Some([15, 13, 14]));
 }
+
+/// Shadow Cubone caught from Rocket Leader Cliff: PURIFY button ⇒ shadow ⇒ ×1.2 stardust (961).
+#[test]
+fn shadow_cubone() {
+    let l = lines("detail_shadow_cubone");
+    let p = read_page(&l);
+    assert!(p.shadow);
+    assert_eq!(p.stardust_cost, Some(961));
+    let s = resolve(embedded().unwrap(), &l).unwrap();
+    assert_eq!(s.species.id, "cubone");
+    assert!(s.shadow);
+    assert!(!s.candidates.is_empty());
+    let sc = read_page(&lines("detail_shadow_cubone_scrolled"));
+    assert_eq!(sc.caught_how.as_deref(), Some("CAUGHT AFTER DEFEATING LEADER CLIFF"));
+    assert_eq!(sc.caught_place.as_deref(), Some("Veselá, Zlínský kraj, Czechia"));
+    assert_eq!(sc.caught_date.as_deref(), Some("25/11/2026"));
+    assert_eq!(sc.moves, vec!["Rock Smash", "Frustration"]);
+}

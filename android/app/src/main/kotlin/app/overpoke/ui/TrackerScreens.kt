@@ -33,6 +33,7 @@ import app.overpoke.MainActivity
 import app.overpoke.capture.CaptureService
 import app.overpoke.capture.Prefs
 import app.overpoke.capture.UnknownFrames
+import app.overpoke.capture.AuditFrames
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -136,6 +137,19 @@ fun CaptureScreen(modifier: Modifier) {
             }
             Text("$n saved on this phone (used only to teach OverPoke new screens).", style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = { UnknownFrames.clear(ctx); n = 0 }) { Text("Clear saved screens") }
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            var audit by remember { mutableStateOf(Prefs.audit(ctx)) }
+            var a by remember { mutableStateOf(AuditFrames.count(ctx)) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Audit mode: save a picture every 2 s, named with the screen OverPoke thinks it is", Modifier.weight(1f))
+                Switch(audit, { audit = it; Prefs.setAudit(ctx, it) })
+            }
+            Text(
+                "$a audit pictures (max ${AuditFrames.MAX_FILES}, oldest deleted first). Uses more battery: turn off when done.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedButton(onClick = { AuditFrames.clear(ctx); a = 0 }) { Text("Clear audit pictures") }
         }
 
         Section("Play-safe guarantees") {

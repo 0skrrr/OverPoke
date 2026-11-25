@@ -63,6 +63,12 @@ pub struct DetailPage {
     pub candy: Option<String>,
     pub stardust_cost: Option<u32>,
     pub moves: Vec<String>,
+    /// A PURIFY button is only shown on shadow Pokémon.
+    pub shadow: bool,
+    /// "CAUGHT AFTER DEFEATING LEADER CLIFF" style caption, with place and date below it.
+    pub caught_how: Option<String>,
+    pub caught_place: Option<String>,
+    pub caught_date: Option<String>,
 }
 
 fn digits(s: &str) -> Option<u32> {
@@ -168,11 +174,36 @@ pub fn read_page(lines: &[Line]) -> DetailPage {
         p.stardust_cost = row.iter().filter_map(|l| digits(&l.text)).find(|v| (100..=20000).contains(v));
     }
 
+    p.shadow = lines.iter().any(|l| l.upper().trim() == "PURIFY");
+
+    // Catch caption: "CAUGHT AFTER DEFEATING LEADER" / "CLIFF" / place / date.
+    if let Some(c) = lines.iter().find(|l| l.upper().starts_with("CAUGHT")) {
+        let mut after: Vec<&Line> = lines.iter().filter(|l| l.t >= c.t - 0.003 && l.t < c.t + 0.12 && (l.l - c.l).abs() < 0.06).collect();
+        after.sort_by(|a, b| a.t.total_cmp(&b.t));
+        let date_idx = after.iter().position(|l| {
+            let d = l.text.chars().filter(|ch| ch.is_ascii_digit()).count();
+            d >= 6 && l.text.contains('/')
+        });
+        let body: Vec<&str> = after[..date_idx.unwrap_or(after.len())].iter().map(|l| l.text.trim()).collect();
+        // Place is the first line with a comma; everything before it describes how it was caught.
+        let place_idx = body.iter().position(|t| t.contains(','));
+        let how_end = place_idx.unwrap_or(body.len());
+        p.caught_how = Some(body[..how_end].join(" ").trim().to_string()).filter(|s| !s.is_empty());
+        p.caught_place = place_idx.map(|i| body[i..].join(" "));
+        p.caught_date = date_idx.map(|i| after[i].text.trim().to_string());
+    }
+
     // Moves: left column below the GYMS & RAIDS header.
     if let Some(h) = lines.iter().find(|l| l.upper().contains("GYMS & RAIDS")) {
+        // Moves end at the NEW ATTACK button.
+        let end = lines.iter().filter(|l| l.upper().contains("NEW ATTACK") && l.t > h.b).map(|l| l.t).fold(2.0f32, f32::min);
         p.moves = lines
             .iter()
-            .filter(|l| l.t > h.b && l.l < 0.5 && !l.upper().contains("NEW ATTACK") && !l.upper().contains("BONUS"))
+            .filter(|l| {
+                let u = l.upper();
+                l.t > h.b && l.t < end && l.l < 0.5 && !u.contains("NEW ATTACK") && !u.contains("BONUS") && !u.starts_with("CAUGHT") && u.len() > 2
+                    && u.trim_start().starts_with(|c: char| c.is_alphabetic())
+            })
             .map(|l| l.text.trim_end_matches(['•', '.', ' ']).to_string())
             .collect();
     }
@@ -262,6 +293,8 @@ pub fn resolve_with(gd: &'static GameData, lines: &[Line], ivs: Option<[u8; 3]>,
     // (factor, shadow, purified) — lucky halves the cost.
     let factors: Vec<(f32, bool, bool)> = if page.lucky {
         vec![(0.5, false, false)]
+    } else if page.shadow {
+        vec![(1.2, true, false)]
     } else {
         vec![(1.0, false, false), (1.2, true, false), (0.9, false, true)]
     };

@@ -8,6 +8,9 @@ object Prefs {
     private fun sp(ctx: Context) = ctx.getSharedPreferences("overpoke", Context.MODE_PRIVATE)
     fun saveUnknown(ctx: Context) = sp(ctx).getBoolean("save_unknown", true)
     fun setSaveUnknown(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("save_unknown", on).apply()
+    /** Audit mode: save a picture every 2 s, named with what OverPoke thinks the screen is. */
+    fun audit(ctx: Context) = sp(ctx).getBoolean("audit", false)
+    fun setAudit(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("audit", on).apply()
 }
 
 /**
@@ -19,4 +22,20 @@ object UnknownFrames {
     fun dir(ctx: Context): File = File(ctx.getExternalFilesDir(null), "unknown").apply { mkdirs() }
     fun count(ctx: Context) = dir(ctx).listFiles()?.size ?: 0
     fun clear(ctx: Context) = dir(ctx).listFiles()?.forEach { it.delete() }
+}
+
+/**
+ * Audit pictures (Android/data/app.overpoke/files/audit): one frame every 2 s while audit mode is
+ * on, named `audit_<time>_<label>_near-<nearest>_d<distance>.jpg`, to check the classifier.
+ * Capped so it can never fill the phone.
+ */
+object AuditFrames {
+    const val MAX_FILES = 1500
+    fun dir(ctx: Context): File = File(ctx.getExternalFilesDir(null), "audit").apply { mkdirs() }
+    fun count(ctx: Context) = dir(ctx).listFiles()?.size ?: 0
+    fun clear(ctx: Context) = dir(ctx).listFiles()?.forEach { it.delete() }
+    fun trim(ctx: Context) {
+        val files = dir(ctx).listFiles() ?: return
+        if (files.size > MAX_FILES) files.sortedBy { it.name }.take(files.size - MAX_FILES).forEach { it.delete() }
+    }
 }

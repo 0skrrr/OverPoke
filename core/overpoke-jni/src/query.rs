@@ -193,8 +193,9 @@ pub fn scan_screen(ocr: &str, px: Option<Pixels>) -> String {
         "maxPercent": pct.iter().copied().fold(f32::MIN, f32::max),
         "pvp": pvp,
         "appraisal": bars.map(|b| json!(b)),
-        "caughtDate": caught.as_ref().map(|c| c.date.clone()),
-        "caughtPlace": caught.as_ref().and_then(|c| c.place.clone()),
+        "caughtDate": caught.as_ref().map(|c| c.date.clone()).or_else(|| p.caught_date.clone()),
+        "caughtPlace": caught.as_ref().and_then(|c| c.place.clone()).or_else(|| p.caught_place.clone()),
+        "caughtHow": p.caught_how,
     })
     .to_string()
 }

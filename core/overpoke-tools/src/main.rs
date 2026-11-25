@@ -5,6 +5,8 @@
 //! overpoke-tools eval  <labels.tsv> <image_dir>             leave-one-out accuracy
 //! overpoke-tools import <pvpoke.json> <pokeminers.json> <out.bin>  build game data
 //! overpoke-tools facts <label> <ocr.txt>                     print facts read from a screen
+//! overpoke-tools extend <templates.bin> <labels.tsv> <dir>  add labelled images to existing templates
+//! overpoke-tools eval-bin <templates.bin>                     leave-one-out accuracy of a template file
 //! ```
 //! `labels.tsv`: one `filename<TAB>label` per line. Lines starting with `#` are ignored.
 
@@ -42,6 +44,46 @@ fn load(labels_path: &str, dir: &str) -> Result<Classifier, String> {
     Ok(Classifier::new(labels, templates))
 }
 
+fn eval(c: &Classifier) {
+    let mut ok = 0;
+    for i in 0..c.len() {
+        let (truth, t) = c.template(i);
+        let p = c.classify_excluding(t, u32::MAX, i);
+        if p.label == Some(truth) {
+            ok += 1;
+        } else {
+            let got = p.label.map(|l| c.labels[l as usize].as_str()).unwrap_or("-");
+            println!("MISS #{i}: {} → {got} (d={})", c.labels[truth as usize], p.distance);
+        }
+    }
+    println!("leave-one-out: {ok}/{} correct, {} labels", c.len(), c.labels.len());
+}
+
+/// Append newly labelled images to an existing template file (the original screenshots behind
+/// the existing templates don't need to exist any more).
+fn extend(bin: &str, labels_path: &str, dir: &str) -> Result<(), String> {
+    let old = Classifier::from_bytes(&std::fs::read(bin).map_err(|e| e.to_string())?).ok_or("bad template file")?;
+    let new = load(labels_path, dir)?;
+    let mut labels = old.labels.clone();
+    let mut templates: Vec<(u16, Thumb)> = (0..old.len()).map(|i| { let (l, t) = old.template(i); (l, *t) }).collect();
+    for i in 0..new.len() {
+        let (l, t) = new.template(i);
+        let name = &new.labels[l as usize];
+        let id = match labels.iter().position(|x| x == name) {
+            Some(p) => p as u16,
+            None => {
+                labels.push(name.clone());
+                (labels.len() - 1) as u16
+            }
+        };
+        templates.push((id, *t));
+    }
+    let c = Classifier::new(labels, templates);
+    std::fs::write(bin, c.to_bytes()).map_err(|e| e.to_string())?;
+    println!("{} → {} templates, {} labels", old.len(), c.len(), c.labels.len());
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     let res = match args.get(1).map(String::as_str) {
@@ -50,7 +92,8 @@ fn main() -> ExitCode {
             println!("{} templates, {} labels → {}", c.len(), c.labels.len(), args[4]);
             Ok(())
         }),
-        Some("eval") if args.len() == 4 => load(&args[2], &args[3]).map(|c| {
+        Some("eval") if args.len() == 4 => load(&args[2], &args[3]).map(|c| eval(&c)),
+        Some("eval-old") if args.len() == 4 => load(&args[2], &args[3]).map(|c| {
             let mut ok = 0;
             let mut worst_correct = 0;
             for i in 0..c.len() {
@@ -67,6 +110,11 @@ fn main() -> ExitCode {
             println!("leave-one-out: {ok}/{} correct; worst correct distance {worst_correct}", c.len());
         }),
         Some("import") if args.len() == 5 => import::run(&args[2], &args[3], &args[4]),
+        Some("extend") if args.len() == 5 => extend(&args[2], &args[3], &args[4]),
+        Some("eval-bin") if args.len() == 3 => std::fs::read(&args[2])
+            .map_err(|e| e.to_string())
+            .and_then(|b| Classifier::from_bytes(&b).ok_or_else(|| "bad template file".to_string()))
+            .map(|c| eval(&c)),
         Some("facts") if args.len() == 4 => std::fs::read_to_string(&args[3]).map_err(|e| e.to_string()).map(|t| {
             let lines = overpoke_core::detail::parse_lines(&t);
             for f in overpoke_core::screens::read(&args[2], &lines) {
