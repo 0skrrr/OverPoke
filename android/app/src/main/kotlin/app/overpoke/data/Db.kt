@@ -39,6 +39,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
         if (oldVersion < 10) exec(db, MIGRATION_10)
         if (oldVersion < 11) exec(db, MIGRATION_11)
         if (oldVersion < 12) exec(db, MIGRATION_12)
+        if (oldVersion < 13) exec(db, MIGRATION_13)
     }
 
     private fun exec(db: SQLiteDatabase, sql: String) =
@@ -71,7 +72,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
     }
 
     companion object {
-        private const val VERSION = 12
+        private const val VERSION = 13
 
         /** v2: detail-page scans — fingerprint (weight/height) and IV ambiguity. */
         private val MIGRATION_2 = """
@@ -202,6 +203,11 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
             DELETE FROM pokemon WHERE id IN (SELECT id FROM junk);
             DROP TABLE junk;
             DROP TABLE pairs
+        """.trimIndent()
+
+        /** v13: when a Pokémon was last seen defending a gym (can't be renamed meanwhile). */
+        private val MIGRATION_13 = """
+            ALTER TABLE pokemon ADD COLUMN in_gym_since INTEGER
         """.trimIndent()
 
         @Volatile private var instance: Db? = null

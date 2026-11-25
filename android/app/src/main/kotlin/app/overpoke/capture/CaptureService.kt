@@ -223,6 +223,8 @@ class CaptureService : Service() {
             if (other.isNotEmpty()) trackerSummary(image, bmp, other, lines)
             // Blanche/Candela/Spark's appraisal intro covers the page for a moment.
             else if (json == "null" && lines.contains("available to analyze")) "● appraising…"
+            // Defending a gym: the page shows the gym panel and the nickname can't be changed now.
+            else if (json == "null" && lines.contains("GO TO GYM")) gymDefenderSummary(lines)
             else if (json == "null") scrolledSummary(lines)
             else if (barsStillFilling(json, stable)) "● appraising…"
             else {
@@ -274,6 +276,20 @@ class CaptureService : Service() {
         unconfirmedBars = bars
         scanPendingSince = SystemClock.uptimeMillis()  // read again right away
         return true
+    }
+
+    private fun gymDefenderSummary(lines: String): String {
+        val oid = org.json.JSONArray(NativeCore.findNames(lines)).let { a -> if (a.length() > 0) a.getJSONObject(0).optInt("oid", -1).takeIf { it >= 0 } else null }
+        // The nickname: the large line right under the Pokémon, above the gym name.
+        val nick = lines.lineSequence().mapNotNull { l ->
+            val box = l.substringBefore('\t').split(' ').mapNotNull { it.toFloatOrNull() }
+            if (box.size == 4 && box[1] > 0.3 && box[1] < 0.5 && (box[0] + box[2]) / 2 in 0.35f..0.65f) l.substringAfter('\t') else null
+        }.firstOrNull()
+        val hit = PokemonStore.markInGym(this, oid, current?.rowId, nick)
+        return if (hit == null) "● in a gym: rename it when it's back"
+        else "● 🛡 ${hit.second} is in a gym: rename it when it's back".also {
+            current = Current(hit.first, "", hit.second, it.removePrefix("● "), SystemClock.uptimeMillis())
+        }
     }
 
     /** Returns false if Android refused (some versions limit background clipboard access). */

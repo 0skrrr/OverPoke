@@ -191,7 +191,20 @@ object PokemonStore {
                 val oid = ensureOid(db, id, scannedOid)
                 alreadyNamed = scannedOid == oid
                 suggestion = suggest(db, id, oid, best, scan)
+            } else if (kept != null) {
+                // IVs known from before (no appraisal this time): still offer its saved name if
+                // it isn't on the Pokémon yet, e.g. back from a gym where it couldn't be renamed.
+                db.rawQuery("SELECT suggested_name, purpose FROM pokemon WHERE id = ? AND oid IS NOT NULL", arrayOf(id.toString())).use { c ->
+                    if (c.moveToFirst() && !c.isNull(0)) {
+                        val want = c.getString(0)
+                        val nick = scan.str("nickname")
+                        if (scannedOid != null || (nick != null && Fuzzy.norm(nick) == Fuzzy.norm(want))) alreadyNamed = true
+                        else suggestion = want to (PURPOSE_NAMES[c.getString(1)] ?: "")
+                    }
+                }
             }
+            // Its normal page is showing, so it's not defending a gym (any more).
+            db.update("pokemon", ContentValues().apply { putNull("in_gym_since") }, "id = ? AND in_gym_since IS NOT NULL", arrayOf(id.toString()))
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -303,6 +316,33 @@ object PokemonStore {
     }
 
     @Volatile private var appContext: Context? = null
+
+    private val PURPOSE_NAMES = mapOf(
+        "P" to "PvP", "R" to "Raid", "H" to "Hundo", "C" to "Collection", "T" to "Trade", "B" to "Buddy", "X" to "Transfer", "Q" to "Undecided",
+    )
+
+    /**
+     * A Pokémon page showing the gym panel ("GO TO GYM"): it's defending a gym and can't be
+     * renamed now. Identified by its OverPoke name, else the remembered page, else a nickname
+     * that matches exactly one saved Pokémon. Returns its row and species name, or null.
+     */
+    fun markInGym(ctx: Context, oid: Int?, rememberedRow: Long?, nickname: String?): Pair<Long, String>? {
+        val db = Db.get(ctx).writableDatabase
+        val id = oid?.let { o -> db.rawQuery("SELECT id FROM pokemon WHERE oid = ?", arrayOf(o.toString())).use { c -> if (c.moveToFirst()) c.getLong(0) else null } }
+            ?: rememberedRow
+            ?: nickname?.let { n ->
+                val key = Fuzzy.norm(n)
+                if (key.length < 2) null
+                else db.rawQuery("SELECT id, nickname FROM pokemon WHERE nickname IS NOT NULL AND gone_at IS NULL", null).use { c ->
+                    val hits = buildList { while (c.moveToNext()) if (Fuzzy.norm(c.getString(1)) == key) add(c.getLong(0)) }
+                    hits.singleOrNull()
+                }
+            }
+            ?: return null
+        db.update("pokemon", ContentValues().apply { put("in_gym_since", System.currentTimeMillis()) }, "id = ? AND in_gym_since IS NULL", arrayOf(id.toString()))
+        val species = db.rawQuery("SELECT species_id FROM pokemon WHERE id = ?", arrayOf(id.toString())).use { c -> if (c.moveToFirst()) c.getString(0) else "?" }
+        return id to (app.overpoke.ui.Dex.all.firstOrNull { it.id == species }?.name ?: species)
+    }
 
     /** Regional-form suffixes in species ids (not "_" in general: mr_mime ≠ mr_rime). */
     private val REGIONAL = listOf("_alolan", "_galarian", "_hisuian", "_paldean", "_aqua", "_blaze", "_combat")

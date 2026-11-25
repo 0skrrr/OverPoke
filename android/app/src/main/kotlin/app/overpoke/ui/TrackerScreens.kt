@@ -49,7 +49,7 @@ private data class OwnedRow(
     val species: String, val speciesId: String, val dex: Int, val nickname: String?, val cp: Int,
     val ivA: Int?, val ivD: Int?, val ivS: Int?, val exact: Boolean, val level: Double?,
     val lucky: Boolean, val shadow: Boolean, val tags: String?, val options: Int, val minPct: Int?, val maxPct: Int?,
-    val suggested: String?, val purpose: String?, val lastSeen: Long, val favorite: Boolean,
+    val suggested: String?, val purpose: String?, val lastSeen: Long, val favorite: Boolean, val inGym: Boolean,
 ) {
     val pct: Int? get() = if (ivA != null && exact) ((ivA + ivD!! + ivS!!) * 100 + 22) / 45 else maxPct
     val tagList: List<String> get() = tags?.split(" · ").orEmpty()
@@ -69,7 +69,7 @@ fun CollectionScreen(modifier: Modifier) {
         Db.get(ctx).readableDatabase.rawQuery(
             """SELECT p.species_id, p.nickname, p.cp, p.iv_atk, p.iv_def, p.iv_sta, p.iv_exact, p.level, p.lucky, p.shadow,
                       (SELECT group_concat(tag, ' · ') FROM pokemon_tag t WHERE t.pokemon_id = p.id),
-                      p.iv_candidates, p.iv_min_pct, p.iv_max_pct, p.suggested_name, p.purpose, p.last_seen, p.favorite
+                      p.iv_candidates, p.iv_min_pct, p.iv_max_pct, p.suggested_name, p.purpose, p.last_seen, p.favorite, p.in_gym_since IS NOT NULL
                FROM pokemon p WHERE p.gone_at IS NULL""",
             null,
         ).use { c ->
@@ -86,7 +86,7 @@ fun CollectionScreen(modifier: Modifier) {
                             c.getString(10), c.getInt(11),
                             if (c.isNull(12)) null else Math.round(c.getDouble(12)).toInt(),
                             if (c.isNull(13)) null else Math.round(c.getDouble(13)).toInt(),
-                            c.getString(14), c.getString(15), c.getLong(16), c.getInt(17) == 1,
+                            c.getString(14), c.getString(15), c.getLong(16), c.getInt(17) == 1, c.getInt(18) == 1,
                         ),
                     )
                 }
@@ -105,6 +105,7 @@ fun CollectionScreen(modifier: Modifier) {
     var toRename by rememberSaveable { mutableStateOf(false) }
     var onlyLucky by rememberSaveable { mutableStateOf(false) }
     var onlyFav by rememberSaveable { mutableStateOf(false) }
+    var onlyGym by rememberSaveable { mutableStateOf(false) }
     var onlyShadow by rememberSaveable { mutableStateOf(false) }
     var unknownSp by rememberSaveable { mutableStateOf(false) }
     var tagSel by rememberSaveable { mutableStateOf<String?>(null) }
@@ -116,7 +117,7 @@ fun CollectionScreen(modifier: Modifier) {
         order.filter { it in used } + (used - order.toSet()).sorted()
     }
 
-    val rows = remember(q, sort, desc, purposes, onlyExact, toRename, onlyLucky, onlyShadow, unknownSp, tagSel, onlyFav) {
+    val rows = remember(q, sort, desc, purposes, onlyExact, toRename, onlyLucky, onlyShadow, unknownSp, tagSel, onlyFav, onlyGym) {
         val t = q.trim().lowercase()
         all.asSequence()
             .filter { r ->
@@ -127,6 +128,7 @@ fun CollectionScreen(modifier: Modifier) {
             .filter { !toRename || (it.suggested != null && !it.named) }
             .filter { !onlyLucky || it.lucky }
             .filter { !onlyFav || it.favorite }
+            .filter { !onlyGym || it.inGym }
             .filter { !onlyShadow || it.shadow }
             .filter { !unknownSp || it.speciesId == "?" }
             .filter { tagSel == null || tagSel in it.tagList }
@@ -166,6 +168,7 @@ fun CollectionScreen(modifier: Modifier) {
             }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 androidx.compose.material3.FilterChip(onlyFav, { onlyFav = !onlyFav }, { Text("★ Favourite") })
+                androidx.compose.material3.FilterChip(onlyGym, { onlyGym = !onlyGym }, { Text("🛡 In a gym") })
                 androidx.compose.material3.FilterChip(onlyExact, { onlyExact = !onlyExact }, { Text("Exact IVs") })
                 androidx.compose.material3.FilterChip(toRename, { toRename = !toRename }, { Text("Needs new name") })
                 androidx.compose.material3.FilterChip(onlyLucky, { onlyLucky = !onlyLucky }, { Text("Lucky") })
@@ -184,14 +187,14 @@ fun CollectionScreen(modifier: Modifier) {
         items(rows) { r ->
             Row(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
                 Column(Modifier.weight(1f)) {
-                    Text((if (r.favorite) "★ " else "") + (r.nickname ?: r.species) + if (r.lucky) "  ✦lucky" else "", fontWeight = FontWeight.SemiBold)
+                    Text((if (r.favorite) "★ " else "") + (r.nickname ?: r.species) + (if (r.lucky) "  ✦lucky" else "") + if (r.inGym) "  🛡" else "", fontWeight = FontWeight.SemiBold)
                     Text(
                         r.species + (r.level?.takeIf { r.exact }?.let { " · L$it" } ?: "") + (r.tags?.let { " · $it" } ?: ""),
                         style = MaterialTheme.typography.bodySmall,
                     )
                     r.suggested?.takeIf { !r.named }?.let { name ->
                         Text(
-                            "Name: $name  (tap to copy)",
+                            if (r.inGym) "Name: $name  (rename when it's back from the gym)" else "Name: $name  (tap to copy)",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.clickable {
