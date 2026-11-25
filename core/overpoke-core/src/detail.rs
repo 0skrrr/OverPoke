@@ -183,7 +183,13 @@ pub fn read_page(lines: &[Line]) -> DetailPage {
         }
         // Tags: centred chips between the HP line and the weight row.
         if let Some(hl) = hp_line {
-            p.tags_read = true;
+            // The professor and the appraisal panel cover the tag chips: then the band says
+            // nothing about tags (an empty reading must not remove them).
+            let appraising = lines.iter().any(|l| {
+                let t = l.upper();
+                t.contains("WAS CAUGHT ON") || t.contains("AVAILABLE TO ANALYZE") || matches!(t.trim(), "ATTACK" | "DEFENSE")
+            });
+            p.tags_read = !appraising;
             p.tags = lines
                 .iter()
                 .filter(|l| l.t > hl.b && l.b < wl.t && l.cx() > 0.15 && l.cx() < 0.85)

@@ -239,3 +239,10 @@ fn cp_covered_by_a_big_pokemon() {
     // No CP, no bars and no stardust (the professor covers it): no answer at all, never a guess.
     assert!(resolve_with(g, &l, None, hint.as_deref()).is_none());
 }
+
+/// During an appraisal the tag chips are hidden: tags must not count as read (empty ≠ no tags).
+#[test]
+fn appraisal_hides_tags() {
+    assert!(!read_page(&lines("appraisal_203359")).tags_read);
+    assert!(read_page(&lines("detail_203351")).tags_read);
+}

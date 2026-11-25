@@ -362,6 +362,10 @@ object PokemonStore {
      */
     fun cleanupDuplicatesOnce(ctx: Context) {
         val prefs = ctx.getSharedPreferences("overpoke", Context.MODE_PRIVATE)
+        if (prefs.getInt("cleanup_version", 0) < 4) {
+            TagSync.tidyStoredNames(Db.get(ctx).writableDatabase)
+            if (prefs.getInt("cleanup_version", 0) >= 3) { prefs.edit().putInt("cleanup_version", 4).apply(); return }
+        }
         if (prefs.getInt("cleanup_version", 0) >= 3) return
         val db = Db.get(ctx).writableDatabase
         data class R(val id: Long, val species: String, val cp: Int, val w: String?, val h: String?, val oid: Int?, val iv: String?)
@@ -407,7 +411,7 @@ object PokemonStore {
         } finally {
             db.endTransaction()
         }
-        prefs.edit().putInt("cleanup_version", 3).apply()
+        prefs.edit().putInt("cleanup_version", 4).apply()
         if (merged + removed > 0) app.overpoke.capture.ActivityLog.add("Cleanup: $merged duplicate(s) merged, $removed misread copies removed")
     }
 
@@ -489,11 +493,12 @@ object PokemonStore {
             one("SELECT id, cp FROM pokemon WHERE species_id = ? AND weight = ? AND height = ?", arrayOf(species, weight, height))
                 ?.let { return it }
         }
-        // One of the two misread or unreadable: same species and CP plus the other one matching.
-        if (cp > 0 && (weight != null || height != null)) {
+        // The height misread or unreadable: same species and CP plus the same weight (to the gram).
+        // Never the height alone: small Pokémon share heights (two Scatterbugs CP 196 at 0.31 m).
+        if (cp > 0 && weight != null) {
             one(
-                "SELECT id, cp FROM pokemon WHERE species_id = ? AND cp = ? AND gone_at IS NULL AND (weight = ? OR height = ?) ORDER BY oid IS NULL LIMIT 1",
-                arrayOf(species, cp.toString(), weight ?: "\u0000", height ?: "\u0000"),
+                "SELECT id, cp FROM pokemon WHERE species_id = ? AND cp = ? AND gone_at IS NULL AND weight = ? ORDER BY oid IS NULL LIMIT 1",
+                arrayOf(species, cp.toString(), weight),
             )?.let { return it }
         }
         // A card first seen in the storage grid (species + CP, no fingerprint yet): upgrade it.

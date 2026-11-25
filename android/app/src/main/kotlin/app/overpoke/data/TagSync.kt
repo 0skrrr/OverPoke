@@ -65,6 +65,20 @@ object TagSync {
         return k == "xs" || k == "xl" || (k.length == 3 && (k.endsWith("xs") || k.endsWith("xl")) && k != "xxs" && k != "xxl")
     }
 
+    /** Once: tag names stored with stray OCR punctuation ("XXL)") get their clean spelling. */
+    fun tidyStoredNames(db: SQLiteDatabase) {
+        val names = db.rawQuery("SELECT DISTINCT tag FROM pokemon_tag UNION SELECT tag FROM tag_list", null)
+            .use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+        for (n in names) {
+            val clean = n.trim { !it.isLetterOrDigit() }
+            if (clean.isEmpty() || clean == n) continue
+            db.execSQL("UPDATE OR IGNORE pokemon_tag SET tag = ? WHERE tag = ?", arrayOf(clean, n))
+            db.delete("pokemon_tag", "tag = ?", arrayOf(n))
+            if (db.rawQuery("SELECT 1 FROM tag_list WHERE tag = ?", arrayOf(clean)).use { it.moveToFirst() }) db.delete("tag_list", "tag = ?", arrayOf(n))
+            else db.update("tag_list", android.content.ContentValues().apply { put("tag", clean) }, "tag = ?", arrayOf(n))
+        }
+    }
+
     fun canonical(db: SQLiteDatabase, name: String): String {
         // Stray OCR punctuation at the edges ("XXL)" → "XXL").
         val t = name.trim().trim { !it.isLetterOrDigit() }.ifEmpty { name.trim() }
