@@ -401,3 +401,38 @@ mod tests {
         assert_eq!(l[0].text, "CP192");
     }
 }
+
+/// What a scrolled-down detail page still shows, checked against the Pokémon OverPoke identified
+/// a moment ago (short-term memory). CP/HP may be off screen; the moves, catch caption and
+/// sometimes the name/candy/types remain.
+#[derive(Clone, Debug)]
+pub struct Scrolled {
+    pub page: DetailPage,
+    /// OverPoke name visible on the page, if any (identifies the Pokémon on its own).
+    pub named: Option<crate::naming::Parsed>,
+    /// Moves that belong to the remembered species.
+    pub moves: Vec<String>,
+    /// Nothing visible contradicts the remembered species (candy, types, moves).
+    pub consistent: bool,
+}
+
+pub fn read_scrolled(gd: &'static GameData, lines: &[Line], species_id: &str) -> Option<Scrolled> {
+    let s = gd.species(species_id)?;
+    let page = read_page(lines);
+    let candy_ok = page.candy.as_ref().is_none_or(|c| {
+        let family = format!("FAMILY_{}", c.replace(['.', '\''], "").replace([' ', '-'], "_"));
+        s.family == family || gd.species_by_name(c).iter().any(|x| x.id == s.id || (!x.family.is_empty() && x.family == s.family))
+    });
+    let types_ok = page.types.is_empty() || {
+        let mut have: Vec<u8> = s.types.iter().copied().filter(|t| *t != types::NONE).collect();
+        let mut want = page.types.clone();
+        have.sort();
+        want.sort();
+        have == want
+    };
+    let pool: Vec<String> = s.fast.iter().chain(s.charged.iter()).map(|i| gd.move_at(*i).name.clone()).collect();
+    let moves: Vec<String> = page.moves.iter().filter_map(|m| pool.iter().find(|k| normalize(k) == normalize(m)).cloned()).collect();
+    let moves_ok = page.moves.is_empty() || !moves.is_empty();
+    let named = page.name.as_deref().and_then(crate::naming::parse);
+    Some(Scrolled { consistent: candy_ok && types_ok && moves_ok, page, named, moves })
+}

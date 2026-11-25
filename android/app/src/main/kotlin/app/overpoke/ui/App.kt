@@ -24,6 +24,7 @@ import android.os.Build
 enum class Tab(val label: String, val glyph: String) {
     Collection("Collection", "◉"),
     Dex("Dex", "▤"),
+    Raids("Raids", "⚔"),
     Trainer("Trainer", "☺"),
     Capture("Capture", "●"),
 }
@@ -62,6 +63,7 @@ fun OverPokeApp() {
                 openSpecies != null -> SpeciesScreen(openSpecies!!, m) { openSpecies = it }
                 tab == Tab.Collection -> CollectionScreen(m)
                 tab == Tab.Dex -> DexScreen(m) { openSpecies = it }
+                tab == Tab.Raids -> RaidsScreen(m)
                 tab == Tab.Trainer -> TrainerScreen(m)
                 else -> CaptureScreen(m)
             }

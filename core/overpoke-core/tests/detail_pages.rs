@@ -118,3 +118,20 @@ fn sableye_cyrillic_cp_no_family() {
     // Its old nickname says 13/13/15.
     assert!(s.candidates.iter().any(|c| c.iv == Ivs { atk: 13, def: 13, sta: 15 }), "{:?}", s.candidates);
 }
+
+/// Scrolled-down Sableye pages: no CP, but moves / catch caption / OverPoke name are still there.
+#[test]
+fn scrolled_sableye() {
+    use overpoke_core::detail::read_scrolled;
+    let g = embedded().unwrap();
+    let bottom = read_scrolled(g, &lines("detail_scrolled_082927"), "sableye").unwrap();
+    assert!(bottom.consistent);
+    assert_eq!(bottom.moves, vec!["Shadow Claw", "Power Gem"]);
+    assert_eq!(bottom.page.caught_place.as_deref(), Some("Veselá, Zlínský kraj, Czechia"));
+    assert_eq!(bottom.page.caught_date.as_deref(), Some("17/07/2020"));
+    let middle = read_scrolled(g, &lines("detail_scrolled_082930"), "sableye").unwrap();
+    assert!(middle.consistent);
+    assert_eq!(middle.named.map(|n| (n.oid, n.iv.atk, n.iv.def, n.iv.sta)), Some((3, 13, 13, 15)));
+    // The same page must not be accepted as a different species.
+    assert!(!read_scrolled(g, &lines("detail_scrolled_082927"), "machamp").unwrap().consistent);
+}

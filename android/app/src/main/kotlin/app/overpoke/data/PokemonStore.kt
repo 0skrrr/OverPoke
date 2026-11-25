@@ -17,7 +17,16 @@ object PokemonStore {
      * Result of saving a scan: a summary for the bubble, plus the suggested nickname when the IVs
      * are exact. `alreadyNamed` = the Pokémon already carries its OverPoke name.
      */
-    data class Saved(val summary: String, val suggestion: String? = null, val purposeName: String? = null, val alreadyNamed: Boolean = false)
+    data class Saved(
+        val summary: String,
+        val suggestion: String? = null,
+        val purposeName: String? = null,
+        val alreadyNamed: Boolean = false,
+        val rowId: Long = -1,
+        val speciesId: String = "",
+        val speciesName: String = "",
+        val weight: String? = null,
+    )
 
     fun save(ctx: Context, scan: JSONObject): Saved {
         val db = Db.get(ctx).writableDatabase
@@ -65,6 +74,7 @@ object PokemonStore {
         val scannedOid = if (scan.isNull("oid")) null else scan.getInt("oid")
         var suggestion: Pair<String, String>? = null
         var alreadyNamed = false
+        var rowId = -1L
         db.beginTransaction()
         try {
             // An OverPoke nickname identifies the Pokémon exactly (if the species agrees).
@@ -90,6 +100,7 @@ object PokemonStore {
                     put("pokemon_id", id); put("tag", tags.getString(i))
                 }, android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE)
             }
+            rowId = id
             if (exact && best != null) {
                 val oid = ensureOid(db, id, scannedOid)
                 alreadyNamed = scannedOid == oid
@@ -108,7 +119,24 @@ object PokemonStore {
             val appraised = if (!scan.isNull("appraisal")) " (appraised)" else ""
             if (exact) "$name ${iv.getInt(0)}/${iv.getInt(1)}/${iv.getInt(2)} $range$appraised" else "$name $range"
         }
-        return Saved(summary, suggestion?.first, suggestion?.second, alreadyNamed)
+        return Saved(summary, suggestion?.first, suggestion?.second, alreadyNamed, rowId, species, name, weight)
+    }
+
+    /**
+     * Extra details from a scrolled-down page of a Pokémon identified moments ago: moves and the
+     * catch caption. Only called when nothing on screen contradicts the remembered species.
+     */
+    fun saveScrolled(ctx: Context, rowId: Long, s: JSONObject): Boolean {
+        val cv = ContentValues().apply {
+            val moves = s.getJSONArray("moves")
+            if (moves.length() > 0) put("fast_move", moves.getString(0))
+            if (moves.length() > 1) put("charged_move1", moves.getString(1))
+            if (moves.length() > 2) put("charged_move2", moves.getString(2))
+            s.str("caughtDate")?.let { put("caught_at", it) }
+            s.str("caughtPlace")?.let { put("caught_place", it) }
+            put("last_seen", System.currentTimeMillis())
+        }
+        return Db.get(ctx).writableDatabase.update("pokemon", cv, "id = ?", arrayOf(rowId.toString())) > 0
     }
 
     private fun byOid(db: android.database.sqlite.SQLiteDatabase, oid: Int, species: String): Pair<Long, Int>? =

@@ -32,6 +32,8 @@ object NativeCore {
     /** Nickname suggestion JSON {name, purpose, purposeName}. purpose: letter or "" for automatic. */
     @JvmStatic external fun suggestName(atk: Int, def: Int, sta: Int, great: Int, ultra: Int, flags: Int, oid: Int, purpose: String): String
     @JvmStatic external fun parseName(name: String): String
+    /** Scrolled detail page vs the remembered species: JSON {consistent, oid, moves, caught…} or "null". */
+    @JvmStatic external fun scanScrolled(ocr: String, speciesId: String): String
     /** Best raid counters from my Pokémon: JSON array. tier 1/3/5, 6 = mega, 7 = legendary mega. */
     @JvmStatic external fun raidCounters(bossId: String, tier: Int, weather: String, owned: String, n: Int): String
     /** Tracker facts (counters, friends, gifts, items, eggs, stats) for a classified screen: JSON array. */

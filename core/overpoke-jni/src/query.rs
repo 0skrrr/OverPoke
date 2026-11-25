@@ -364,3 +364,16 @@ pub fn raid_counters(boss_id: &str, tier: i32, weather_types: &str, owned: &str,
     )
     .to_string()
 }
+
+/// Scrolled detail page checked against the remembered species: JSON or "null".
+pub fn scan_scrolled(ocr: &str, species_id: &str) -> String {
+    let Some(g) = gd() else { return "null".into() };
+    let lines = overpoke_core::detail::parse_lines(ocr);
+    let Some(s) = overpoke_core::detail::read_scrolled(g, &lines, species_id) else { return "null".into() };
+    json!({
+        "consistent": s.consistent, "oid": s.named.map(|n| n.oid), "moves": s.moves,
+        "caughtHow": s.page.caught_how, "caughtPlace": s.page.caught_place, "caughtDate": s.page.caught_date,
+        "weight": s.page.weight, "height": s.page.height,
+    })
+    .to_string()
+}

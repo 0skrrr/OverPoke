@@ -155,6 +155,7 @@ class CaptureService : Service() {
 
             val label = res.labelName
             if (label in ROCKET_LABELS) lastRocketSeen = now
+            if (res.known && label !in DETAIL_FAMILY) current = null
             // Screens worth reading: scan once each time one settles (new Pokémon, swipe,
             // scroll, power-up…), never per frame.
             if (label in SCAN_LABELS) {
@@ -194,10 +195,12 @@ class CaptureService : Service() {
         val bmp = toBitmap(image)
         val summary = try {
             val plane = image.planes[0]
-            val json = NativeCore.scanScreen(ocr.read(bmp), plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride)
-            if (json == "null") "● couldn't read this Pokémon"
+            val lines = ocr.read(bmp)
+            val json = NativeCore.scanScreen(lines, plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride)
+            if (json == "null") scrolledSummary(lines)
             else {
                 val saved = PokemonStore.save(this, org.json.JSONObject(json))
+                if (saved.rowId >= 0) current = Current(saved.rowId, saved.speciesId, saved.speciesName, saved.summary, SystemClock.uptimeMillis())
                 val name = saved.suggestion
                 when {
                     name == null -> "● ${saved.summary}  ✓ saved"
@@ -226,6 +229,27 @@ class CaptureService : Service() {
     }
 
     /** Returns false if Android refused (some versions limit background clipboard access). */
+    /**
+     * Short-term memory: the Pokémon whose detail page is open. When the page is scrolled down
+     * (CP/HP/name off screen), what's still visible is attached to this Pokémon, as long as
+     * nothing on screen contradicts it (candy, types, moves) and we never left its detail page.
+     */
+    private data class Current(val rowId: Long, val speciesId: String, val speciesName: String, val summary: String, val at: Long)
+    @Volatile private var current: Current? = null
+
+    private fun scrolledSummary(lines: String): String {
+        val c = current ?: return "● couldn't read this Pokémon"
+        val s = org.json.JSONObject(NativeCore.scanScrolled(lines, c.speciesId).takeIf { it != "null" } ?: return "● ${c.summary}")
+        if (!s.getBoolean("consistent")) return "● couldn't read this Pokémon"
+        val parts = buildList {
+            if (s.getJSONArray("moves").length() > 0) add("moves")
+            if (!s.isNull("caughtPlace") || !s.isNull("caughtDate")) add("catch info")
+        }
+        if (parts.isEmpty()) return "● ${c.summary}"
+        PokemonStore.saveScrolled(this, c.rowId, s)
+        return "● ${c.summary}  ✓ ${parts.joinToString(" + ")} saved"
+    }
+
     private fun copyToClipboard(text: String): Boolean = try {
         val cm = getSystemService(android.content.ClipboardManager::class.java)
         cm.setPrimaryClip(android.content.ClipData.newPlainText("OverPoke nickname", text))
@@ -389,6 +413,8 @@ class CaptureService : Service() {
         private const val DETAIL = "pokemon_detail"
         private const val APPRAISAL = "appraisal"
         private const val ENCOUNTER = "encounter"
+        /** Screens that belong to one Pokémon's detail page (memory survives them). */
+        private val DETAIL_FAMILY = setOf(DETAIL, APPRAISAL, "side_menu", "nickname_dialog", "pokemon_menu", "loading", "dialog")
         private val ROCKET_LABELS = setOf("rocket_battle", "rocket_vs", "rocket_leader", "rocket_summary")
         private const val ROCKET_WINDOW_MS = 3 * 60 * 1000L
         private const val SETTLE_MS = 1200L
