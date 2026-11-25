@@ -100,6 +100,15 @@ object PokemonStore {
                     // A nicknamed card seen in the storage grid (species unknown until now).
                     Fuzzy.findByNickname(db, nick, scan.optInt("cp"), unknownSpeciesOnly = true)?.let { it to scan.optInt("cp") }
                 }
+                // Same species, same exact IVs and same CP: the same Pokémon, even when its name and
+                // size couldn't be read (a frame caught mid-swipe between two Pokémon mixes them).
+                ?: best?.takeIf { exact && !scan.isNull("cp") }?.getJSONArray("iv")?.let { iv ->
+                    db.rawQuery(
+                        """SELECT id, cp FROM pokemon WHERE species_id = ? AND cp = ? AND iv_exact = 1
+                             AND iv_atk = ? AND iv_def = ? AND iv_sta = ? AND gone_at IS NULL LIMIT 1""",
+                        arrayOf(species, scan.getInt("cp").toString(), iv.getInt(0).toString(), iv.getInt(1).toString(), iv.getInt(2).toString()),
+                    ).use { c -> if (c.moveToFirst()) c.getLong(0) to c.getInt(1) else null }
+                }
 
             // Exact IVs (appraisal / OverPoke name) are never replaced by a vaguer reading.
             if (existing != null && !exact) {
