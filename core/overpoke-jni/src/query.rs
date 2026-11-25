@@ -158,12 +158,13 @@ pub struct Pixels<'a> {
 /// Detail page, optionally with the appraisal panel open (then IVs are exact).
 /// `prefer`: species id of the Pokémon whose page was open moments ago ("" = none).
 pub fn scan_screen(ocr: &str, px: Option<Pixels>, prefer: &str) -> String {
-    use overpoke_core::{appraisal, detail};
+    use overpoke_core::{appraisal, detail, vivillon};
     let Some(g) = gd() else { return "null".into() };
     let lines = detail::parse_lines(ocr);
     let caught = appraisal::read_caught(&lines);
     let bars = px.as_ref().and_then(|p| appraisal::read_bars(p.buf, p.width, p.height, p.stride, p.pixel_stride, &lines));
     let favorite = px.as_ref().and_then(|p| appraisal::read_favorite(p.buf, p.width, p.height, p.stride, p.pixel_stride, &lines));
+    let pattern_fp = px.as_ref().and_then(|p| vivillon::fingerprint(p.buf, p.width, p.height, p.stride, p.pixel_stride, &lines));
     let hint = caught.as_ref().map(|c| c.species.as_str());
     // An OverPoke nickname carries the ID and exact IVs (verified by its check character).
     let page_name = detail::read_page(&lines).name;
@@ -218,6 +219,10 @@ pub fn scan_screen(ocr: &str, px: Option<Pixels>, prefer: &str) -> String {
         // Legendary / mythical species (Pokédex data): kept as collection when nothing else applies.
         "legendary": s.species.has(overpoke_core::gamedata::tag::LEGENDARY) || s.species.has(overpoke_core::gamedata::tag::MYTHICAL),
         "tags": p.tags, "tagsRead": p.tags_read, "favorite": favorite, "moves": s.moves, "stardustCost": p.stardust_cost,
+        // Scatterbug / Spewpa: the Vivillon pattern icon's colours, and the pattern the user's own
+        // nickname names ("Modern"), from which OverPoke learns what each icon looks like.
+        "patternFp": pattern_fp.filter(|_| vivillon::shows_pattern(&s.species.id)).map(|f| f.to_vec()),
+        "patternNamed": nickname.as_deref().filter(|_| vivillon::shows_pattern(&s.species.id)).and_then(vivillon::pattern_by_name),
         "candidates": c.len(),
         "ivs": c.iter().take(10).map(|x| json!({ "level": ivcalc::level_of(x.level_idx), "iv": [x.iv.atk, x.iv.def, x.iv.sta], "percent": x.iv.percent() })).collect::<Vec<_>>(),
         "minPercent": pct.iter().copied().fold(f32::MAX, f32::min),

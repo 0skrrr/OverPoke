@@ -228,7 +228,8 @@ class CaptureService : Service() {
             else if (json == "null") scrolledSummary(lines)
             else if (barsStillFilling(json, stable)) "● appraising…"
             else {
-                val saved = PokemonStore.save(this, org.json.JSONObject(json))
+                // A page still settling (fading in) is no proof a pattern icon is new.
+                val saved = PokemonStore.save(this, org.json.JSONObject(json).put("stable", stable))
                 if (saved.rowId >= 0) current = Current(saved.rowId, saved.speciesId, saved.speciesName, saved.summary, SystemClock.uptimeMillis())
                 val name = saved.suggestion
                 when {

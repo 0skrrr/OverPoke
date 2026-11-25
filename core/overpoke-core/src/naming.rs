@@ -2,7 +2,8 @@
 //!
 //! ```text
 //!  PP CWQ FDE K G3       12 characters max, plain ASCII letters/digits only
-//!  │  │   │   │ └── info ≤3: PvP rank (G3 / U41), IV % + flag, or flags (S shiny, L lucky…)
+//!  │  │   │   │ └── info ≤3: PvP rank (G3 / U41), IV % + flag, or flags (S shiny, L lucky…);
+//!  │  │   │   │     Scatterbug/Spewpa: Vivillon pattern code + flags (MO, COS; NP = not learned)
 //!  │  │   │   └──── check character over purpose + ID + IVs → misreads are rejected
 //!  │  │   └──────── IVs in hex, one char each (0–9, A=10 … F=15): FDE = 15/13/14
 //!  │  └──────────── OverPoke ID: 3 chars Crockford base32 (no I L O U)
@@ -83,6 +84,14 @@ pub mod flag {
     /// A legendary or mythical species (Pokédex data, not the user's tags): kept for the
     /// collection when it has no other use. No letter in the name.
     pub const LEGENDARY: u32 = 32;
+    /// A Scatterbug/Spewpa whose Vivillon pattern the user has no other of (or one OverPoke
+    /// hasn't learned, likely new): kept for the collection when it has no other use.
+    pub const PATTERN_KEEP: u32 = 64;
+    /// Bits 8–12: the Vivillon pattern, 1 + index into `vivillon::PATTERNS`, or
+    /// `PATTERN_UNKNOWN` for an icon that matches none learned. Written as its two-letter code.
+    pub const PATTERN_SHIFT: u32 = 8;
+    pub const PATTERN_MASK: u32 = 0x1F << PATTERN_SHIFT;
+    pub const PATTERN_UNKNOWN: u32 = 21;
 
     /// Order when not all fit: Shiny, Event, Shadow, Lucky, pUrified.
     pub(super) const LETTERS: [(u32, char); 5] = [(SHINY, 'S'), (EVENT, 'E'), (SHADOW, 'D'), (LUCKY, 'L'), (PURIFIED, 'U')];
@@ -135,24 +144,29 @@ pub fn auto_purpose(input: &NameInput) -> Purpose {
     auto_purpose_with(input, &Rules::default())
 }
 
-/// Automatic purpose, in priority order: hundo/nundo → good PvP rank → raid IV → special
+/// Automatic purpose, in priority order: hundo/nundo → only one of its Vivillon pattern → good PvP rank → raid IV → special
 /// (if kept) → below the XX threshold → undecided.
 pub fn auto_purpose_with(input: &NameInput, r: &Rules) -> Purpose {
     let iv = input.iv;
     let total = iv.atk as u32 + iv.def as u32 + iv.sta as u32;
     let pct = total as f32 * 100.0 / 45.0;
     let pvp = |rank: Option<u16>| rank.is_some_and(|rank| rank <= r.pvp_rank_limit);
+    // The pattern alone isn't special; being the only one of its pattern is (PATTERN_KEEP).
+    let special = input.flags & !flag::PATTERN_MASK != 0;
     if total == 45 || total == 0 {
         Purpose::Hundo
+    } else if input.flags & flag::PATTERN_KEEP != 0 {
+        // The only Scatterbug/Spewpa of its Vivillon pattern: the collection comes first.
+        Purpose::Collection
     } else if pvp(input.great_rank) || pvp(input.ultra_rank) {
         Purpose::Pvp
     } else if pct >= r.raid_min_pct as f32 {
         Purpose::Raid
-    } else if input.flags != 0 && r.keep_special {
+    } else if special && r.keep_special {
         Purpose::Collection
     } else if pct < r.xx_below_pct as f32 {
         Purpose::Transfer
-    } else if input.flags != 0 {
+    } else if special {
         Purpose::Collection
     } else {
         Purpose::Undecided
@@ -175,16 +189,24 @@ pub fn build(purpose: Purpose, input: &NameInput) -> String {
     let total = input.iv.atk as u32 + input.iv.def as u32 + input.iv.sta as u32;
     let pct = ((total * 100 + 22) / 45).min(99);
     let flags = flags_str(input.flags);
-    let info = match purpose {
-        Purpose::Pvp => [(input.great_rank, 'G'), (input.ultra_rank, 'U')]
+    let pattern = (input.flags & flag::PATTERN_MASK) >> flag::PATTERN_SHIFT;
+    let pattern_code = match pattern {
+        0 => None,
+        flag::PATTERN_UNKNOWN => Some("NP"),
+        p => crate::vivillon::PATTERNS.get(p as usize - 1).map(|p| p.1),
+    };
+    let info = match (pattern_code, purpose) {
+        // Scatterbug / Spewpa: the Vivillon pattern says more than the IV % or a PvP rank.
+        (Some(code), _) => format!("{code}{flags}"),
+        (None, Purpose::Pvp) => [(input.great_rank, 'G'), (input.ultra_rank, 'U')]
             .into_iter()
             .filter_map(|(r, c)| r.filter(|r| *r <= 99).map(|r| (r, c)))
             .min()
             .map(|(r, c)| format!("{c}{r}"))
             .unwrap_or_default(),
         // FFF / 000 already says hundo / nundo: spend the room on flags.
-        Purpose::Hundo | Purpose::Collection => flags,
-        _ => format!("{pct:02}{flags}"),
+        (None, Purpose::Hundo | Purpose::Collection) => flags,
+        (None, _) => format!("{pct:02}{flags}"),
     };
     let name = format!("{l}{}{}{}", &fixed[1..], check(&fixed), fit(info, 3));
     fit(format!("{l}{name}"), MAX_LEN)
@@ -269,6 +291,24 @@ mod tests {
 
     fn input(a: u8, d: u8, s: u8, g: Option<u16>, u: Option<u16>, flags: u32) -> NameInput {
         NameInput { iv: Ivs { atk: a, def: d, sta: s }, great_rank: g, ultra_rank: u, flags, oid: 13_207 }
+    }
+
+    #[test]
+    fn vivillon_pattern() {
+        let modern = 11 << flag::PATTERN_SHIFT;
+        // A duplicate pattern: the pattern is written, but the IVs decide (here XX).
+        let dup = input(5, 3, 12, None, None, modern);
+        assert_eq!(auto_purpose(&dup), Purpose::Transfer);
+        let n = build(Purpose::Transfer, &dup);
+        assert!(n.starts_with("XX") && n.ends_with("MO") && n.len() <= 12, "{n}");
+        assert!(parse(&n).is_some(), "{n}");
+        // The only Modern (or an unlearned pattern): collection, shiny letter after the code.
+        let only = input(5, 3, 12, Some(3), None, modern | flag::PATTERN_KEEP | flag::SHINY);
+        assert_eq!(auto_purpose(&only), Purpose::Collection);
+        assert!(build(Purpose::Collection, &only).ends_with("MOS"));
+        let new = input(5, 3, 12, None, None, (flag::PATTERN_UNKNOWN << flag::PATTERN_SHIFT) | flag::PATTERN_KEEP);
+        assert!(build(auto_purpose(&new), &new).starts_with("CC"));
+        assert!(build(auto_purpose(&new), &new).ends_with("NP"));
     }
 
     #[test]

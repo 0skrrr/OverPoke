@@ -246,3 +246,32 @@ fn appraisal_hides_tags() {
     assert!(!read_page(&lines("appraisal_203359")).tags_read);
     assert!(read_page(&lines("detail_203351")).tags_read);
 }
+
+/// Vivillon pattern icons above the Evolve button (Scatterbugs named after their pattern; the
+/// band around the buttons of a page with a tag row). Same pattern on two Scatterbugs is close,
+/// different patterns are far apart, including the look-alike pairs.
+#[test]
+fn vivillon_patterns() {
+    use overpoke_core::vivillon::{classify, difference, fingerprint, SAME_BELOW};
+    let dir = env!("CARGO_MANIFEST_DIR");
+    let fp = |file: &str, shift: f32| {
+        let img = image::open(format!("{dir}/tests/fixtures/vivillon_{file}.png")).unwrap().to_rgba8();
+        let (w, h) = img.dimensions();
+        let line = format!("{:.4} 0.6560 0.4130 0.7440\tEVOLVE\n", (182.0 + shift) / 720.0);
+        fingerprint(img.as_raw(), w as usize, h as usize, w as usize * 4, 4, &parse_lines(&line)).unwrap()
+    };
+    let (sun, tundra, monsoon, ocean, tundra2) = (fp("sun", 0.0), fp("tundra", 0.0), fp("monsoon", 0.0), fp("ocean", 20.0), fp("tundra2", 0.0));
+    assert!(difference(&tundra, &tundra2) < SAME_BELOW);
+    for (a, b) in [(&sun, &ocean), (&tundra, &monsoon), (&sun, &tundra), (&monsoon, &ocean)] {
+        assert!(difference(a, b) > 0.25, "{}", difference(a, b));
+    }
+    let learned = vec![(18, sun.to_vec()), (19, tundra.to_vec()), (11, monsoon.to_vec())];
+    assert_eq!(classify(&tundra2, &learned), Some(19));
+    // Ocean isn't learned: no pattern rather than the nearest one.
+    assert_eq!(classify(&ocean, &learned), None);
+    // No Evolve label, or no bubble where it should be: nothing.
+    let img = image::open(format!("{dir}/tests/fixtures/vivillon_sun.png")).unwrap().to_rgba8();
+    let (w, h) = img.dimensions();
+    assert!(fingerprint(img.as_raw(), w as usize, h as usize, w as usize * 4, 4, &parse_lines("0.2 0.1 0.4 0.2\tPOWER UP\n")).is_none());
+    assert!(fingerprint(img.as_raw(), w as usize, h as usize, w as usize * 4, 4, &parse_lines("0.2528 0.2000 0.4130 0.2880\tEVOLVE\n")).is_none());
+}

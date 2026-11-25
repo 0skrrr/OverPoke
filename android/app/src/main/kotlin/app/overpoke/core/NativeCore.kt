@@ -35,6 +35,8 @@ object NativeCore {
         xxBelow: Int, raidMin: Int, pvpLimit: Int, keepSpecial: Boolean,
     ): String
     @JvmStatic external fun parseName(name: String): String
+    /** Vivillon pattern index of an icon fingerprint among learned `[[pattern, [fp…]], …]`, or -1. */
+    @JvmStatic external fun classifyPattern(fp: String, learned: String): Int
     /** OverPoke names visible anywhere in the OCR lines: JSON array of {oid, iv, purpose}. */
     @JvmStatic external fun findNames(ocr: String): String
     /** Partly visible detail page: JSON {species: [ids consistent with candy/types], weight, height}. */

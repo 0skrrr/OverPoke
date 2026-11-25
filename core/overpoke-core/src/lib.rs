@@ -15,3 +15,4 @@ pub mod raid;
 pub mod screens;
 pub mod thumb;
 pub mod types;
+pub mod vivillon;

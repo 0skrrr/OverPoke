@@ -290,6 +290,15 @@ pub extern "system" fn Java_app_overpoke_core_NativeCore_suggestName(
     ret(&env, query::suggest_name(c(atk), c(def), c(sta), great, ultra, flags.max(0) as u32, oid.clamp(0, 32767) as u16, &purpose, rules))
 }
 
+/// Vivillon pattern of an icon fingerprint (JSON array) among learned ones (JSON
+/// `[[pattern, [fingerprint…]], …]`): the pattern index, or -1 when none learned is close.
+#[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_classifyPattern(mut env: JNIEnv, _c: JClass, fp: JString, learned: JString) -> jni::sys::jint {
+    let fp: Vec<f32> = serde_json::from_str(&arg(&mut env, &fp)).unwrap_or_default();
+    let learned: Vec<(usize, Vec<f32>)> = serde_json::from_str(&arg(&mut env, &learned)).unwrap_or_default();
+    overpoke_core::vivillon::classify(&fp, &learned).map_or(-1, |p| p as i32)
+}
+
 /// Parse an OverPoke nickname: JSON {oid, iv, purpose} or "null" (check character must match).
 #[no_mangle]
 pub extern "system" fn Java_app_overpoke_core_NativeCore_parseName(mut env: JNIEnv, _c: JClass, name: JString) -> jstring {

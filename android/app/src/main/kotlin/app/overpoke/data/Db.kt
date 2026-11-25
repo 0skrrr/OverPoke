@@ -40,6 +40,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
         if (oldVersion < 11) exec(db, MIGRATION_11)
         if (oldVersion < 12) exec(db, MIGRATION_12)
         if (oldVersion < 13) exec(db, MIGRATION_13)
+        if (oldVersion < 14) exec(db, MIGRATION_14)
     }
 
     private fun exec(db: SQLiteDatabase, sql: String) =
@@ -72,7 +73,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
     }
 
     companion object {
-        private const val VERSION = 13
+        private const val VERSION = 14
 
         /** v2: detail-page scans — fingerprint (weight/height) and IV ambiguity. */
         private val MIGRATION_2 = """
@@ -208,6 +209,18 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
         /** v13: when a Pokémon was last seen defending a gym (can't be renamed meanwhile). */
         private val MIGRATION_13 = """
             ALTER TABLE pokemon ADD COLUMN in_gym_since INTEGER
+        """.trimIndent()
+
+        // Vivillon patterns: a Scatterbug/Spewpa's pattern (1–20 = PATTERNS index + 1, 21 = an icon
+        // matching none learned), and the icons learned from Scatterbugs the user named after theirs.
+        private val MIGRATION_14 = """
+            ALTER TABLE pokemon ADD COLUMN pattern INTEGER;
+            CREATE TABLE vivillon_icon (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                pattern INTEGER NOT NULL,
+                fp TEXT NOT NULL,
+                learned_at INTEGER NOT NULL
+            )
         """.trimIndent()
 
         @Volatile private var instance: Db? = null

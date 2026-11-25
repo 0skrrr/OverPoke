@@ -42,8 +42,8 @@ class DebugScanActivity : Activity() {
                     return@forEach
                 }
                 val bmp = BitmapFactory.decodeFile(f.path) ?: return@forEach
-                // Match the capture service: frames arrive at 2/3 resolution.
-                val scaled = android.graphics.Bitmap.createScaledBitmap(bmp, bmp.width * 2 / 3, bmp.height * 2 / 3, true)
+                // Match the capture service: frames arrive at 2/3 resolution (audit frames already are).
+                val scaled = if (bmp.width <= 720) bmp else android.graphics.Bitmap.createScaledBitmap(bmp, bmp.width * 2 / 3, bmp.height * 2 / 3, true)
                 val t0 = System.nanoTime()
                 val lines = ocr.read(scaled)
                 // Files named "<label>__name.png" are tracker screens; others are detail pages.

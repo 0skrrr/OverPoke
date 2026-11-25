@@ -91,6 +91,7 @@ object PokemonStore {
         var alreadyNamed = false
         var rowId = -1L
         var kept: Triple<Int, Int, Int>? = null
+        var patternLabel: String? = null
         db.beginTransaction()
         try {
             // An OverPoke nickname identifies the Pokémon exactly (if the species agrees).
@@ -176,6 +177,9 @@ object PokemonStore {
                 }
             }
             rowId = id
+            val patternBefore = storedPattern(db, id)
+            val pattern = applyPattern(db, id, scan, now)
+            if (pattern != null) patternLabel = Vivillon.label(pattern)
             // With the types readable the form is certain. Entries of a sibling form with the same
             // fingerprint (weight, height and CP all equal), made this week while the types were hidden (appraisal:
             // "Raichu" vs Alolan Raichu), were this Pokémon read as the wrong form: remove them.
@@ -210,6 +214,8 @@ object PokemonStore {
                 alreadyNamed = scannedOid == oid
                 suggestion = suggest(db, id, oid, best, scan)
             } else if (kept != null) {
+                // A pattern read (or learned) since the name was made: make it again.
+                if (pattern != patternBefore) rebuildName(db, id)
                 // IVs known from before (no appraisal this time): still offer its saved name if
                 // it isn't on the Pokémon yet, e.g. back from a gym where it couldn't be renamed.
                 db.rawQuery("SELECT suggested_name, purpose FROM pokemon WHERE id = ? AND oid IS NOT NULL", arrayOf(id.toString())).use { c ->
@@ -228,7 +234,7 @@ object PokemonStore {
             db.endTransaction()
         }
 
-        val name = scan.optString("speciesName")
+        val name = scan.optString("speciesName") + (patternLabel?.let { " $it" } ?: "")
         val summary = if (kept != null) {
             val (a, d, st) = kept!!
             "$name $a/$d/$st ${((a + d + st) * 100 + 22) / 45}% (exact, kept)"
@@ -321,6 +327,8 @@ object PokemonStore {
                     // Rows saved before the legendary rule lack its flag: add it from the Pokédex.
                     var flags = c.getInt(7)
                     if (c.getString(9) in legendary) flags = flags or LEGENDARY_FLAG
+                    // The only one of its Vivillon pattern may have changed (one transferred, one caught).
+                    flags = (flags and PATTERN_BITS.inv()) or patternFlags(db, c.getLong(0))
                     if (flags != c.getInt(7)) db.update("pokemon", ContentValues().apply { put("flags", flags) }, "id = ?", arrayOf(c.getLong(0).toString()))
                     val r = buildName(db, c.getLong(0), c.getInt(1), c.getInt(2), c.getInt(3), c.getInt(4), c.getInt(5), c.getInt(6), flags)
                     if (r.getString("name") != c.getString(8)) changed++
@@ -436,6 +444,78 @@ object PokemonStore {
 
     /** naming::flag::LEGENDARY: a legendary or mythical species. */
     private const val LEGENDARY_FLAG = 32
+    private const val PATTERN_KEEP_FLAG = 64
+    private const val PATTERN_SHIFT = 8
+    private const val PATTERN_UNKNOWN = 21
+    private const val PATTERN_BITS = (0x1F shl PATTERN_SHIFT) or PATTERN_KEEP_FLAG
+    private val PATTERN_SPECIES = listOf("scatterbug", "spewpa")
+
+    private fun storedPattern(db: android.database.sqlite.SQLiteDatabase, id: Long): Int? =
+        db.rawQuery("SELECT pattern FROM pokemon WHERE id = ?", arrayOf(id.toString()))
+            .use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getInt(0) else null }
+
+    /**
+     * The Vivillon pattern of a Scatterbug/Spewpa from the icon above its Evolve button. A
+     * Pokémon the user named after its pattern ("Modern") teaches OverPoke that icon. Returns the
+     * row's pattern (1–20, or 21 = an icon like none learned: a pattern the user doesn't have).
+     */
+    private fun applyPattern(db: android.database.sqlite.SQLiteDatabase, id: Long, scan: JSONObject, now: Long): Int? {
+        val stored = storedPattern(db, id)
+        val fp = scan.optJSONArray("patternFp") ?: return stored
+        val named = if (scan.isNull("patternNamed")) -1 else scan.optInt("patternNamed", -1)
+        val learned = { only: Int? ->
+            val rows = db.rawQuery(
+                "SELECT pattern, fp FROM vivillon_icon" + (only?.let { " WHERE pattern = $it" } ?: ""), null,
+            ).use { c -> buildList { while (c.moveToNext()) add("[${c.getInt(0)},${c.getString(1)}]") } }
+            rows.joinToString(",", "[", "]")
+        }
+        if (named >= 0 && NativeCore.classifyPattern(fp.toString(), learned(named)) != named) {
+            // Not yet recognised as its pattern: learn this icon (a few per pattern, newest kept).
+            db.insert("vivillon_icon", null, ContentValues().apply {
+                put("pattern", named); put("fp", fp.toString()); put("learned_at", now)
+            })
+            db.execSQL(
+                "DELETE FROM vivillon_icon WHERE pattern = ? AND id NOT IN (SELECT id FROM vivillon_icon WHERE pattern = ? ORDER BY learned_at DESC LIMIT 3)",
+                arrayOf<Any>(named, named),
+            )
+            app.overpoke.capture.ActivityLog.add("learned the ${Vivillon.NAMES[named]} pattern icon")
+        }
+        val p = if (named >= 0) named else NativeCore.classifyPattern(fp.toString(), learned(null))
+        val value = when {
+            p >= 0 -> p + 1
+            // Unlike every learned icon: only on a still page (not one fading in), and never in
+            // place of a pattern already known.
+            !scan.optBoolean("stable", true) || stored in 1..20 -> return stored
+            else -> PATTERN_UNKNOWN
+        }
+        if (value != stored) db.update("pokemon", ContentValues().apply { put("pattern", value) }, "id = ?", arrayOf(id.toString()))
+        return value
+    }
+
+    /** Pattern bits for the name, and "keep" for the only one of its pattern (or an unknown one). */
+    private fun patternFlags(db: android.database.sqlite.SQLiteDatabase, id: Long): Int {
+        val p = storedPattern(db, id) ?: return 0
+        val marks = PATTERN_SPECIES.joinToString { "?" }
+        // The first of its pattern (oldest saved) is the one the collection keeps.
+        val older = p != PATTERN_UNKNOWN && db.rawQuery(
+            "SELECT 1 FROM pokemon WHERE pattern = ? AND id < ? AND gone_at IS NULL AND species_id IN ($marks) LIMIT 1",
+            (listOf(p.toString(), id.toString()) + PATTERN_SPECIES).toTypedArray(),
+        ).use { it.moveToFirst() }
+        return (p shl PATTERN_SHIFT) or (if (older) 0 else PATTERN_KEEP_FLAG)
+    }
+
+    /** Make the suggested name again from what's saved (after its pattern became known). */
+    private fun rebuildName(db: android.database.sqlite.SQLiteDatabase, id: Long) {
+        db.rawQuery(
+            "SELECT oid, iv_atk, iv_def, iv_sta, COALESCE(great_rank, 0), COALESCE(ultra_rank, 0), COALESCE(flags, 0) FROM pokemon WHERE id = ? AND iv_exact = 1 AND oid IS NOT NULL",
+            arrayOf(id.toString()),
+        ).use { c ->
+            if (!c.moveToFirst()) return
+            val flags = (c.getInt(6) and PATTERN_BITS.inv()) or patternFlags(db, id)
+            db.update("pokemon", ContentValues().apply { put("flags", flags) }, "id = ?", arrayOf(id.toString()))
+            buildName(db, id, c.getInt(0), c.getInt(1), c.getInt(2), c.getInt(3), c.getInt(4), c.getInt(5), flags)
+        }
+    }
 
     /**
      * Once per rule change: rebuild suggested names so Pokémon named before it get the new
@@ -479,6 +559,7 @@ object PokemonStore {
         if (tags.any { "event" in it }) flags = flags or 16
         // Legendary / mythical by the Pokédex (not the user's own "Legendary" tag).
         if (scan.optBoolean("legendary")) flags = flags or LEGENDARY_FLAG
+        flags = flags or patternFlags(db, id)
         db.update("pokemon", ContentValues().apply {
             put("great_rank", rank("great")); put("ultra_rank", rank("ultra")); put("flags", flags)
         }, "id = ?", arrayOf(id.toString()))
