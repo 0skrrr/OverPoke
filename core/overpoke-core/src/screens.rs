@@ -411,7 +411,7 @@ pub fn storage_grid(lines: &[Line]) -> Vec<Fact> {
         // merges the names of neighbouring cards: "XX0OR688P49 XX0OD13CM36 XX00CE87Y64").
         let name = lines
             .iter()
-            .filter(|n| n.t > c.b && n.t < c.b + 0.12 && n.b < 0.985 && ((n.cx() - c.cx()).abs() < 0.1 || (n.r - n.l > 0.45 && n.l - 0.02 <= c.cx() && c.cx() <= n.r + 0.02)))
+            .filter(|n| n.t > c.b && n.t < c.b + 0.12 && n.b < 0.985 && !is_select_button(&n.text) && ((n.cx() - c.cx()).abs() < 0.1 || (n.r - n.l > 0.45 && n.l - 0.02 <= c.cx() && c.cx() <= n.r + 0.02)))
             .min_by(|a, b| a.t.total_cmp(&b.t));
         if let Some(n) = name {
             let words: Vec<&str> = n.text.split_whitespace().collect();
@@ -435,6 +435,12 @@ pub fn storage_grid(lines: &[Line]) -> Vec<Fact> {
         out.push(Fact::GridCard { cp: 0, name: w.0 });
     }
     out
+}
+
+/// The "TAG (27)" / "TRANSFER (27)" buttons over the grid in multi-select mode: never a card's name.
+pub fn is_select_button(text: &str) -> bool {
+    let t = up(text).replace(' ', "");
+    t.starts_with("TAG(") || t.starts_with("TRANSFER(")
 }
 
 /// OverPoke names on the grid with no card CP read for them: (name, its line). Only names whose

@@ -398,7 +398,17 @@ object FactsStore {
             put("oid", oid); put("species_id", UNKNOWN_SPECIES); put("nickname", f.getString("name")); put("first_seen", now)
             if (!containsKey("cp")) put("cp", 0)
         }).takeIf { it > 0 }
-        return db.rawQuery("SELECT id FROM pokemon WHERE oid = ?", arrayOf(oid.toString())).use { c -> if (c.moveToFirst()) c.getLong(0) else null }
+        // The card shows the very name OverPoke offered: the user pasted it, even if its page
+        // wasn't seen afterwards. (A different name is left to the page, where edits are judged.)
+        return db.rawQuery("SELECT id, nickname, suggested_name FROM pokemon WHERE oid = ?", arrayOf(oid.toString())).use { c ->
+            if (!c.moveToFirst()) return@use null
+            val id = c.getLong(0)
+            val offered = c.getString(2)
+            if (offered != null && c.getString(1) != offered && Fuzzy.nameKey(offered) == Fuzzy.nameKey(f.getString("name"))) {
+                db.update("pokemon", ContentValues().apply { put("nickname", offered) }, "id = ?", arrayOf(id.toString()))
+            }
+            id
+        }
     }
 
     /**

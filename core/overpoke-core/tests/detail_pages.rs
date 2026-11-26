@@ -192,6 +192,26 @@ fn storage_selection() {
     assert_eq!(sel, vec![214, 301, 103, 746, 500]);
 }
 
+/// Multi-select storage scrolled so the top row's CPs are under the search bar: those cards are
+/// known by name, and their tint is read below the name. "TAG (27)" is a button, not the name of
+/// the card above it (XX0BTEAFQ87, behind the buttons).
+#[test]
+fn storage_selection_name_only() {
+    use overpoke_core::badges::grid_selection;
+    let dir = env!("CARGO_MANIFEST_DIR");
+    let img = image::open(format!("{dir}/tests/fixtures/storage_select_top.png")).unwrap().to_rgba8();
+    let (w, h) = img.dimensions();
+    let l = overpoke_core::detail::parse_lines(&std::fs::read_to_string(format!("{dir}/tests/fixtures/screen_storage_select_top.txt")).unwrap());
+    let all = grid_selection(img.as_raw(), w as usize, h as usize, w as usize * 4, 4, &l);
+    let named: Vec<(String, bool)> = all.iter().filter_map(|x| x.2.clone().map(|n| (n, x.1))).collect();
+    assert_eq!(named, vec![("XXOBAECC284".into(), true), ("XXOBBFDBA87".into(), true), ("XXOBCBBE380".into(), false)]);
+    let mut by_cp: Vec<u32> = all.iter().filter(|x| x.2.is_none() && x.1).map(|x| x.0).collect();
+    by_cp.sort();
+    assert_eq!(by_cp, vec![53, 503, 1947]);
+    let cards = overpoke_core::screens::storage_grid(&l);
+    assert!(cards.iter().any(|f| matches!(f, overpoke_core::screens::Fact::GridCard { cp: 419, name } if name == "XXOBTEAFQ87")));
+}
+
 /// Appraisal of a shiny XL Alolan Raichu: the professor hides the type row and the caption only
 /// says "Raichu". With the page just seen as Alolan, the appraisal must resolve as Alolan too.
 #[test]

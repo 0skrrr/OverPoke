@@ -88,16 +88,21 @@ pub fn grid_selection(buf: &[u8], width: usize, height: usize, stride: usize, ps
         }
         (n > 0).then(|| gr / n >= 15 && gb / n >= 22)
     };
-    // Cards whose CP scrolled off the top: the card background just above the name, left of
-    // the Pokémon's picture.
+    // Cards whose CP scrolled off the top: the card background just below the name, left of the
+    // bar under it. (Above the name is often already the search header: those cards read as
+    // unselected.) A name behind the TAG / TRANSFER buttons can't be told: the buttons are green.
+    let buttons = lines.iter().filter(|l| crate::screens::is_select_button(&l.text)).map(|l| l.t).fold(1.0f32, f32::min);
     let cards = crate::screens::storage_grid(lines);
     for (name, l) in crate::screens::name_only_cards(lines, &cards.iter().filter(|f| matches!(f, crate::screens::Fact::GridCard { cp, .. } if *cp > 0)).cloned().collect::<Vec<_>>()) {
+        if l.b > buttons - 0.03 {
+            continue;
+        }
         // A merged line holds several names: this name's share of it.
         let words: Vec<&str> = l.text.split_whitespace().collect();
         let k = words.iter().position(|w| w.contains(name.as_str())).unwrap_or(0) as f32;
         let cx = l.l + (l.r - l.l) * (k + 0.5) / words.len().max(1) as f32;
         let x = ((cx - 0.11) * width as f32) as isize;
-        let y = ((l.t - 0.012) * height as f32) as isize;
+        let y = (l.b * height as f32 + 0.012 * width as f32) as isize;
         if let Some(sel) = tinted(x, y) {
             out.push((0, sel, Some(name)));
         }

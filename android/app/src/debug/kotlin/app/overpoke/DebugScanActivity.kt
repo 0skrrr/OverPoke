@@ -25,7 +25,7 @@ class DebugScanActivity : Activity() {
             val ocr = Ocr()
             // Like the capture service's short-term memory: the species of the last page read.
             var lastSpecies = ""
-            dir.listFiles()?.sortedBy { it.name }?.forEach { f ->
+            dir.listFiles()?.sortedBy { it.name.substringAfter("__") }?.forEach { f ->
                 if (f.name.endsWith(".txt") && "__" in f.name) {
                     // Pre-recorded OCR text of a tracker screen ("<label>__name.txt").
                     val label = f.name.substringBefore("__")
