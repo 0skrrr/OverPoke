@@ -206,6 +206,7 @@ object PokemonStore {
                 }
             }
             rowId = id
+            rememberStatus(db, id, scan)
             val patternBefore = storedPattern(db, id)
             val pattern = applyPattern(db, id, scan, now)
             if (pattern != null) patternLabel = Vivillon.label(pattern)
@@ -523,6 +524,22 @@ object PokemonStore {
 
     /** naming::flag::LEGENDARY: a legendary or mythical species. */
     private const val LEGENDARY_FLAG = 32
+    private const val SHADOW_FLAG = 2
+    private const val PURIFIED_FLAG = 4
+    private const val STATUS_BITS = 1 or SHADOW_FLAG or PURIFIED_FLAG  // lucky, shadow, purified
+
+    private fun storedFlags(db: android.database.sqlite.SQLiteDatabase, id: Long): Int =
+        db.rawQuery("SELECT COALESCE(flags, 0) FROM pokemon WHERE id = ?", arrayOf(id.toString())).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+
+    /** Lucky, shadow and purified once seen are kept: later frames may not show them. */
+    private fun rememberStatus(db: android.database.sqlite.SQLiteDatabase, id: Long, scan: JSONObject) {
+        val seen = (if (scan.optBoolean("lucky")) 1 else 0) or (if (scan.optBoolean("shadow")) SHADOW_FLAG else 0) or (if (scan.optBoolean("purified")) PURIFIED_FLAG else 0)
+        if (seen == 0) return
+        val before = storedFlags(db, id)
+        var after = before or seen
+        if (seen and PURIFIED_FLAG != 0) after = after and SHADOW_FLAG.inv()
+        if (after != before) db.update("pokemon", ContentValues().apply { put("flags", after) }, "id = ?", arrayOf(id.toString()))
+    }
 
     /**
      * Once: an entry without an OverPoke ID that has the exact weight of a named one of the same
@@ -791,6 +808,10 @@ object PokemonStore {
         if (tags.any { "event" in it }) flags = flags or 16
         // Legendary / mythical by the Pokédex (not the user's own "Legendary" tag).
         if (scan.optBoolean("legendary")) flags = flags or LEGENDARY_FLAG
+        // Lucky / shadow / purified seen on an earlier frame (the appraisal panel hides the PURIFY
+        // button and the costs they're read from).
+        flags = flags or (storedFlags(db, id) and STATUS_BITS)
+        if (flags and PURIFIED_FLAG != 0) flags = flags and SHADOW_FLAG.inv()
         flags = flags or patternFlags(db, id)
         db.update("pokemon", ContentValues().apply {
             put("great_rank", rank("great")); put("ultra_rank", rank("ultra")); put("flags", flags)
