@@ -345,11 +345,17 @@ pub fn egg_detail(lines: &[Line]) -> Vec<Fact> {
     vec![Fact::EggDetail { walked, km: kmv, received_place, received_date }]
 }
 
+/// A friend's profile: friendship level, SEND GIFT / TRADE, REMOVE FRIEND. The user's own has none.
+fn is_friend_page(lines: &[Line]) -> bool {
+    let has = |t: &str| lines.iter().any(|l| up(&l.text).replace(' ', "").contains(t));
+    has("FRIENDSHIPLEVEL") || has("REMOVEFRIEND") || (has("SENDGIFT") && has("TRADE"))
+}
+
 pub fn profile_me(lines: &[Line]) -> Vec<Fact> {
     let mut out = Vec::new();
     // A friend's page has the same "Distance Walked" / "Pokémon Caught" rows: never take those
     // as the user's own. Only the user's profile has the ME / FRIENDS / SOCIAL tabs.
-    if !has_profile_tabs(lines) {
+    if !has_profile_tabs(lines) || is_friend_page(lines) {
         return out;
     }
     // The trainer name, just below the tab bar (so the app can tell the user apart from friends).
@@ -742,11 +748,13 @@ pub fn gym_defenders(lines: &[Line]) -> Vec<Fact> {
 /// Pokémon detail page: that one stays with the classifier.
 pub fn content_label(lines: &[Line]) -> Option<&'static str> {
     let has = |t: &str| lines.iter().any(|l| up(&l.text).replace(' ', "").contains(t));
+    // A friend's page sliding in over the user's own still shows the ME / FRIENDS / SOCIAL tabs:
+    // its friendship row and SEND GIFT decide first.
+    if is_friend_page(lines) {
+        return Some("friend_profile");
+    }
     if has_profile_tabs(lines) && (has("TOTALACTIVITY") || has("DISTANCEWALKED") || has("WEEKLYPROGRESS")) {
         return Some("profile_me");
-    }
-    if has("FRIENDSHIPLEVEL") || has("REMOVEFRIEND") || (has("SENDGIFT") && has("TRADE") && has("TOTALACTIVITY")) {
-        return Some("friend_profile");
     }
     if has("WANTTODELETE") && has("TAG") {
         return Some("tag_delete_dialog");

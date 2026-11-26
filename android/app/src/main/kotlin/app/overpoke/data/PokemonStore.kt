@@ -457,6 +457,13 @@ object PokemonStore {
                 undoTwins(Db.get(ctx).writableDatabase)
                 prefs.edit().putInt("cleanup_version", 6).apply()
             }
+            if (prefs.getInt("cleanup_version", 0) < 7) {
+                val db = Db.get(ctx).writableDatabase
+                FactsStore.removeGhostFriends(db)
+                // A friend's page was once taken for the user's own: that "own name" is a friend's.
+                db.execSQL("DELETE FROM trainer_stat WHERE key = 'name' AND value IN (SELECT trainer_name FROM friend WHERE gone_at IS NULL)")
+                prefs.edit().putInt("cleanup_version", 7).apply()
+            }
             return
         }
         if (prefs.getInt("cleanup_version", 0) < 4) {

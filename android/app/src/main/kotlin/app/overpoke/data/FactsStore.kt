@@ -106,7 +106,7 @@ object FactsStore {
     private fun friend(db: SQLiteDatabase, name: String, now: Long, cv: ContentValues): Long {
         cv.put("last_seen", now)
         cv.putNull("gone_at")
-        val id = findFriend(db, name)
+        val id = findFriend(db, name) ?: cv.getAsString("nickname")?.let { nicknameTwin(db, name, it) }
         if (id != null) {
             // Trainer names are ASCII letters/digits: a clean reading replaces a garbled one.
             val stored = db.rawQuery("SELECT trainer_name FROM friend WHERE id = ?", arrayOf(id.toString()))
@@ -150,8 +150,8 @@ object FactsStore {
      */
     fun removeGhostFriends(db: SQLiteDatabase) {
         val rows = db.rawQuery(
-            "SELECT id, trainer_name, last_seen - first_seen, level FROM friend WHERE gone_at IS NULL", null,
-        ).use { c -> buildList { while (c.moveToNext()) add(listOf(c.getLong(0), c.getString(1), c.getLong(2), if (c.isNull(3)) null else c.getInt(3))) } }
+            "SELECT id, trainer_name, last_seen - first_seen, level, nickname FROM friend WHERE gone_at IS NULL", null,
+        ).use { c -> buildList { while (c.moveToNext()) add(listOf(c.getLong(0), c.getString(1), c.getLong(2), if (c.isNull(3)) null else c.getInt(3), c.getString(4))) } }
         for (r in rows) {
             val (id, name, span, level) = r
             if ((span as Long) >= 1000 || level != null) continue
@@ -160,11 +160,25 @@ object FactsStore {
             if (gifts) continue
             val of = rows.firstOrNull { o ->
                 val m = (o[1] as String).lowercase()
-                o[0] != id && m != n && ((m.length > n.length && n.length >= 5 && m.endsWith(n)) || (n.length >= 6 && m.length >= 6 && m.take(6) == n.take(6) && (o[2] as Long) >= 1000))
+                o[0] != id && m != n && ((m.length > n.length && n.length >= 5 && m.endsWith(n)) || (n.length >= 6 && m.length >= 6 && m.take(6) == n.take(6) && (o[2] as Long) >= 1000) ||
+                    (r[4] != null && o[4] == r[4] && n.length >= 5 && m.take(5) == n.take(5) && (o[2] as Long) >= 1000))
             } ?: continue
             db.delete("friend", "id = ?", arrayOf(id.toString()))
             app.overpoke.capture.ActivityLog.add("Friends: \"$name\" was a misreading of \"${of[1]}\", removed")
         }
+    }
+
+    /**
+     * The friend a misread name belongs to, by the nickname the user gave them: same nickname and
+     * the same first five letters ("kekuchir" for kekuchinski, both "20261221"). Two friends may
+     * share a nickname (a date), so only one match counts.
+     */
+    private fun nicknameTwin(db: SQLiteDatabase, name: String, nickname: String): Long? {
+        val key = Fuzzy.norm(name)
+        if (key.length < 5) return null
+        return db.rawQuery("SELECT id, trainer_name FROM friend WHERE nickname = ? AND gone_at IS NULL", arrayOf(nickname)).use { c ->
+            buildList { while (c.moveToNext()) if (Fuzzy.norm(c.getString(1)).take(5) == key.take(5)) add(c.getLong(0)) }
+        }.singleOrNull()
     }
 
     private fun findFriend(db: SQLiteDatabase, name: String): Long? {

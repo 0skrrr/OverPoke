@@ -372,3 +372,15 @@ fn grid_cp_misread_as_ce() {
     let ocr = "0.7292 0.2326 0.8917 0.2514\tce 1540\n0.7417 0.3390 0.8583 0.3512\t•TTSA\n";
     assert!(read("storage_grid", &parse_lines(ocr)).contains(&Fact::GridCard { cp: 1540, name: "TTSA".into() }));
 }
+
+/// A friend's page sliding in over the user's own profile: the ME / FRIENDS / SOCIAL tabs are
+/// still drawn, but it's the friend's page (friendship level, SEND GIFT). Their name must never be
+/// taken as the user's ("SirGobbo" was removed from the friends as "that's you").
+#[test]
+fn friend_page_under_profile_tabs() {
+    use overpoke_core::screens::content_label;
+    let text = std::fs::read_to_string(format!("{}/tests/fixtures/screen_friend_sliding_in.txt", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let l = parse_lines(&text);
+    assert_eq!(content_label(&l), Some("friend_profile"));
+    assert!(read("profile_me", &l).iter().all(|f| !matches!(f, Fact::TrainerStat { .. })));
+}
