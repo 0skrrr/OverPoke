@@ -324,6 +324,13 @@ pub fn scan_facts(label: &str, ocr: &str) -> String {
             }),
             Fact::Medal { name, progress, goal } => json!({ "kind": "medal", "name": name, "progress": progress, "goal": goal }),
             Fact::GymName { name, truncated } => json!({ "kind": "gymName", "name": name, "truncated": truncated }),
+            Fact::BattleParty { league, name, members } => json!({
+                "kind": "battleParty", "league": league, "name": name,
+                "members": members.into_iter().map(|(cp, n)| {
+                    let named = n.as_deref().and_then(overpoke_core::naming::parse);
+                    json!({ "cp": cp, "name": n, "oid": named.map(|p| p.oid) })
+                }).collect::<Vec<_>>(),
+            }),
             Fact::BuddyHistory { species, days, last_together, caught_date, caught_place, activities } => {
                 let sp = overpoke_core::gamedata::embedded().and_then(|g| {
                     g.species_by_name(&species).into_iter().find(|s| !s.has(overpoke_core::gamedata::tag::SHADOW) && !s.has(overpoke_core::gamedata::tag::MEGA))
@@ -389,6 +396,73 @@ pub fn suggest_name(
 
 /// Best raid counters from the user's Pokémon. `tier`: 1, 3, 5, 6 = mega, 7 = legendary mega.
 /// `owned`: JSON array of {id, species, cp, iv: [a,d,s] | null, level | null, fast | null, charged: [..], shadow}.
+/// Suggested battle team for a league from the user's own Pokémon (exact IVs only): ranked by the
+/// stat product each one reaches at the league's CP cap (level 50 at most), one per evolution
+/// family, preferring Pokémon that share no type with those already picked. One that is already
+/// above the cap can't take part. `ready`: only what's usable now (Great/Ultra: within 10% of the
+/// cap; Master: ranked by current CP, no power-ups assumed). Pre-battle planning only, like any
+/// team-building site.
+pub fn league_team(league: &str, owned: &str, n: usize, ready: bool) -> String {
+    let Some(g) = gd() else { return "[]".into() };
+    let lg = match league {
+        "great" => ivcalc::GREAT,
+        "ultra" => ivcalc::ULTRA,
+        _ => ivcalc::MASTER,
+    };
+    let list: Vec<Value> = serde_json::from_str(owned).unwrap_or_default();
+    struct E<'a> { id: i64, s: &'a overpoke_core::gamedata::Species, cp: u32, r: ivcalc::PvpResult }
+    let mut all: Vec<E> = list
+        .iter()
+        .filter_map(|o| {
+            let a = o["iv"].as_array().filter(|a| a.len() == 3)?;
+            let iv = Ivs { atk: a[0].as_u64()? as u8, def: a[1].as_u64()? as u8, sta: a[2].as_u64()? as u8 };
+            let s = g.species(o["species"].as_str()?)?;
+            let cp = o["cp"].as_u64()? as u32;
+            if cp > lg.cp_cap || s.has(overpoke_core::gamedata::tag::MEGA) {
+                return None;
+            }
+            if ready && lg.cp_cap != u32::MAX && (cp as f32) < lg.cp_cap as f32 * 0.9 {
+                return None;
+            }
+            let r = ivcalc::pvp_rank(s.base, iv, lg, 0)?;
+            Some(E { id: o["id"].as_i64()?, s, cp, r })
+        })
+        .collect();
+    if ready && lg.cp_cap == u32::MAX {
+        all.sort_by(|a, b| b.cp.cmp(&a.cp));
+    } else {
+        all.sort_by(|a, b| b.r.stat_product.total_cmp(&a.r.stat_product));
+    }
+    let mut picks: Vec<&E> = Vec::new();
+    let family = |s: &overpoke_core::gamedata::Species| if s.family.is_empty() { s.id.clone() } else { s.family.clone() };
+    for strict in [true, false] {
+        for e in &all {
+            if picks.len() >= n {
+                break;
+            }
+            if picks.iter().any(|p| p.id == e.id || family(p.s) == family(e.s)) {
+                continue;
+            }
+            let shares = picks.iter().any(|p| p.s.types.iter().any(|t| *t != types::NONE && e.s.types.contains(t)));
+            if strict && shares {
+                continue;
+            }
+            picks.push(e);
+        }
+    }
+    Value::Array(
+        picks
+            .iter()
+            .map(|e| json!({
+                "id": e.id, "speciesId": e.s.id, "speciesName": e.s.name, "cp": e.cp, "targetCp": e.r.cp,
+                "level": ivcalc::level_of(e.r.level_idx), "rank": e.r.rank, "percent": e.r.percent,
+                "types": e.s.types.iter().filter(|t| **t != types::NONE).map(|t| types::name(*t)).collect::<Vec<_>>(),
+            }))
+            .collect(),
+    )
+    .to_string()
+}
+
 pub fn raid_counters(boss_id: &str, tier: i32, weather_types: &str, owned: &str, n: usize) -> String {
     use overpoke_core::damage::RaidTier;
     use overpoke_core::raid::{self, Owned};

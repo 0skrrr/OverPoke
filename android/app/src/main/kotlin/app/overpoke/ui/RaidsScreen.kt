@@ -24,6 +24,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
+/** Battle tab: saved parties with suggested teams, and the raid helper. */
+@Composable
+fun BattleScreen(modifier: Modifier) {
+    var raids by rememberSaveable { mutableStateOf(false) }
+    androidx.compose.foundation.layout.Column(modifier) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.material3.FilterChip(!raids, { raids = false }, { Text("Parties") })
+            androidx.compose.material3.FilterChip(raids, { raids = true }, { Text("Raids") })
+        }
+        if (raids) RaidsScreen(Modifier) else PartiesScreen(Modifier)
+    }
+}
+
 /** Raid helper: pick the boss, get the best 6 of your own Pokémon and a search that selects them. */
 @Composable
 fun RaidsScreen(modifier: Modifier) {

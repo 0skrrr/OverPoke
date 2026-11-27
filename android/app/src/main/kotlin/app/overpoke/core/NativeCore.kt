@@ -44,6 +44,8 @@ object NativeCore {
     /** Scrolled detail page vs the remembered species: JSON {consistent, oid, moves, caught…} or "null". */
     @JvmStatic external fun scanScrolled(ocr: String, speciesId: String): String
     /** Best raid counters from my Pokémon: JSON array. tier 1/3/5, 6 = mega, 7 = legendary mega. */
+    /** Suggested team for "great" / "ultra" / "master" from the user's Pokémon (same JSON as raidCounters). */
+    @JvmStatic external fun leagueTeam(league: String, owned: String, n: Int, ready: Boolean): String
     @JvmStatic external fun raidCounters(bossId: String, tier: Int, weather: String, owned: String, n: Int): String
     /** Tracker facts (counters, friends, gifts, items, eggs, stats) for a classified screen: JSON array. */
     @JvmStatic external fun scanFacts(label: String, ocr: String): String

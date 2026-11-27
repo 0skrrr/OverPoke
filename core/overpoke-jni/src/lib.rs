@@ -324,6 +324,12 @@ pub extern "system" fn Java_app_overpoke_core_NativeCore_raidCounters(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_leagueTeam(mut env: JNIEnv, _c: JClass, league: JString, owned: JString, n: jint, ready: jni::sys::jboolean) -> jstring {
+    let (league, owned) = (arg(&mut env, &league), arg(&mut env, &owned));
+    ret(&env, query::league_team(&league, &owned, n.clamp(1, 12) as usize, ready != 0))
+}
+
+#[no_mangle]
 pub extern "system" fn Java_app_overpoke_core_NativeCore_scanScrolled(mut env: JNIEnv, _c: JClass, ocr: JString, species: JString) -> jstring {
     let (ocr, species) = (arg(&mut env, &ocr), arg(&mut env, &species));
     ret(&env, query::scan_scrolled(&ocr, &species))

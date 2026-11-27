@@ -33,7 +33,7 @@ import app.overpoke.data.Db
 import org.json.JSONArray
 import org.json.JSONObject
 
-private data class Row6(val id: Long, val nickname: String?, val suggested: String?)
+internal data class Row6(val id: Long, val nickname: String?, val suggested: String?)
 
 /**
  * "Raid boss: best counters from my Pokémon". Pre-battle planning only (like any raid-counter
@@ -111,7 +111,7 @@ private fun compute(ctx: Context, bossId: String, tier: Int, weather: String): P
  * In-game search that selects exactly these Pokémon: an OverPoke-named Pokémon by its name
  * prefix (purpose + ID, unique), others by species and CP, joined with "," (OR).
  */
-private fun copySearch(ctx: Context, picks: JSONArray, rows: Map<Long, Row6>) {
+internal fun copySearch(ctx: Context, picks: JSONArray, rows: Map<Long, Row6>) {
     val parts = (0 until picks.length()).map { i ->
         val p = picks.getJSONObject(i)
         val row = rows[p.getLong("id")]

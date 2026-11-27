@@ -63,6 +63,7 @@ object FactsStore {
                     "gymBadge" -> gymBadge(db, f, now)
                     "gymName" -> gymName(db, f, now)
                     "buddy" -> buddy(db, f, now)
+                    "battleParty" -> battleParty(db, f, now)
                     "medal" -> medal(db, f, now)
                     "gymDefenders" -> gymDefenders(db, f, now)
                     "egg" -> eggs += f
@@ -520,6 +521,44 @@ object FactsStore {
             db.insertWithOnConflict("gym_badge", null, ContentValues().apply {
                 put("name", name); put("truncated", truncated); put("last_seen", now)
             }, SQLiteDatabase.CONFLICT_IGNORE)
+        }
+    }
+
+    /**
+     * A saved battle party: each member linked to its saved Pokémon (by OverPoke name, else by CP
+     * and name). A member whose name scrolled off keeps its link while the CP is the same.
+     */
+    private fun battleParty(db: SQLiteDatabase, f: JSONObject, now: Long) {
+        val name = f.getString("name")
+        val league = f.optStringOrNull("league")
+        val members = f.getJSONArray("members")
+        if (members.length() != 3) return
+        db.rawQuery("SELECT 1 FROM battle_party WHERE name = ?", arrayOf(name)).use { it.moveToFirst() }.let { known ->
+            if (known) db.update("battle_party", ContentValues().apply { put("last_seen", now); league?.let { put("league", it) } }, "name = ?", arrayOf(name))
+            else db.insert("battle_party", null, ContentValues().apply { put("name", name); put("league", league); put("first_seen", now); put("last_seen", now) })
+        }
+        for (slot in 0 until 3) {
+            val m = members.getJSONObject(slot)
+            val cp = m.getInt("cp")
+            val card = m.optStringOrNull("name")
+            val before = db.rawQuery("SELECT cp, pokemon_id, card_name FROM battle_party_member WHERE party = ? AND slot = ?", arrayOf(name, slot.toString()))
+                .use { c -> if (c.moveToFirst()) Triple(c.getInt(0), if (c.isNull(1)) null else c.getLong(1), c.getString(2)) else null }
+            val id = if (!m.isNull("oid")) {
+                db.rawQuery("SELECT id FROM pokemon WHERE oid = ?", arrayOf(m.getInt("oid").toString())).use { c -> if (c.moveToFirst()) c.getLong(0) else null }
+            } else if (card != null) {
+                Fuzzy.findByNickname(db, card, cp) ?: Fuzzy.findByShape(db, card, cp)
+            } else null
+            val keep = before != null && before.first == cp
+            val pid = id ?: if (keep) before!!.second else db.rawQuery(
+                "SELECT id FROM pokemon WHERE gone_at IS NULL AND cp = ?", arrayOf(cp.toString()),
+            ).use { c -> if (c.count == 1 && c.moveToFirst()) c.getLong(0) else null }
+            db.insertWithOnConflict("battle_party_member", null, ContentValues().apply {
+                put("party", name); put("slot", slot); put("cp", cp)
+                put("card_name", card ?: if (keep) before!!.third else null)
+                if (pid != null) put("pokemon_id", pid) else putNull("pokemon_id")
+            }, SQLiteDatabase.CONFLICT_REPLACE)
+            // The game keeps parties up to date: a Pokémon in one is still in storage.
+            if (pid != null) db.update("pokemon", ContentValues().apply { put("last_seen", now) }, "id = ? AND gone_at IS NULL", arrayOf(pid.toString()))
         }
     }
 

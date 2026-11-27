@@ -41,6 +41,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
         if (oldVersion < 12) exec(db, MIGRATION_12)
         if (oldVersion < 13) exec(db, MIGRATION_13)
         if (oldVersion < 14) exec(db, MIGRATION_14)
+        if (oldVersion < 15) exec(db, MIGRATION_15)
     }
 
     private fun exec(db: SQLiteDatabase, sql: String) =
@@ -73,7 +74,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
     }
 
     companion object {
-        private const val VERSION = 14
+        private const val VERSION = 15
 
         /** v2: detail-page scans — fingerprint (weight/height) and IV ambiguity. */
         private val MIGRATION_2 = """
@@ -221,6 +222,20 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
                 fp TEXT NOT NULL,
                 learned_at INTEGER NOT NULL
             )
+        """.trimIndent()
+
+        /** Saved battle parties (Battle → Party tab) and their 3 Pokémon. */
+        private val MIGRATION_15 = """
+            CREATE TABLE battle_party (
+                name TEXT PRIMARY KEY, league TEXT,
+                first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL
+            );
+            CREATE TABLE battle_party_member (
+                party TEXT NOT NULL, slot INTEGER NOT NULL,
+                cp INTEGER NOT NULL, card_name TEXT, pokemon_id INTEGER,
+                PRIMARY KEY (party, slot)
+            );
+            CREATE TABLE IF NOT EXISTS unknown_card (cp INTEGER PRIMARY KEY, name TEXT NOT NULL, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, scans INTEGER NOT NULL)
         """.trimIndent()
 
         @Volatile private var instance: Db? = null

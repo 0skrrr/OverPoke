@@ -51,6 +51,9 @@ pub enum Fact {
     /// Today tab → "Pokémon in Gyms": each defender's nickname (when readable) and time
     /// defending (days:hours:minutes:seconds). `complete` when the whole list is on screen.
     GymDefenders { defenders: Vec<(Option<String>, String)>, complete: bool },
+    /// A saved battle party on the Battle → Party tab: its league section (`None` when the league
+    /// header scrolled off), name and its 3 Pokémon as (CP, name on the card).
+    BattleParty { league: Option<String>, name: String, members: Vec<(u32, Option<String>)> },
     BuddyHistory {
         species: String,
         days: Option<u32>,
@@ -793,6 +796,94 @@ pub fn content_label(lines: &[Line]) -> Option<&'static str> {
     None
 }
 
+fn league_header(text: &str) -> Option<&'static str> {
+    let t = up(text).replace([' ', '&'], "");
+    [("GREATLEAGUE", "great"), ("ULTRALEAGUE", "ultra"), ("MASTERLEAGUE", "master"), ("GYMSRAIDS", "raids"), ("POWERSPOTS", "max")]
+        .into_iter()
+        .find(|(k, _)| t == *k)
+        .map(|(_, v)| v)
+}
+
+/// Battle → Party tab: each saved party (name, then a row of 3 "CP n" with the Pokémon's names
+/// below) under its league header. A party counts only when its name and all 3 CPs are visible.
+pub fn battle_parties(lines: &[Line]) -> Vec<Fact> {
+    let u = |l: &Line| up(&l.text).replace(' ', "");
+    // The delete question and the party editor cover the list.
+    if lines.iter().any(|l| { let t = u(l); t.contains("DELETE") || t.contains("SELECTYOURPOK") }) {
+        return vec![];
+    }
+    let headers: Vec<(&str, f32)> = lines.iter().filter_map(|l| league_header(&l.text).map(|k| (k, l.cy()))).collect();
+    // CP tokens with their column centre (a merged "CP 3305 CP 2706 CP 2341" is split evenly).
+    let mut cps: Vec<(u32, f32, f32, f32)> = Vec::new(); // cp, cx, top, bottom
+    for l in lines.iter().filter(|l| l.t > 0.08) {
+        let parts: Vec<&str> = l.text.split_whitespace().collect();
+        let mut toks: Vec<u32> = Vec::new();
+        let mut i = 0;
+        while i < parts.len() {
+            let p = up(parts[i]);
+            if p == "CP" && i + 1 < parts.len() {
+                if let Some(n) = num(parts[i + 1]) { toks.push(n as u32); }
+                i += 2;
+            } else if let Some(r) = p.strip_prefix("CP").filter(|r| !r.is_empty() && r.chars().all(|c| c.is_ascii_digit() || c == ',')) {
+                if let Some(n) = num(r) { toks.push(n as u32); }
+                i += 1;
+            } else {
+                toks.clear();
+                break;
+            }
+        }
+        let k = toks.len() as f32;
+        for (j, cp) in toks.iter().enumerate() {
+            let cx = l.l + (l.r - l.l) * (j as f32 + 0.5) / k;
+            cps.push((*cp, cx, l.t, l.b));
+        }
+    }
+    cps.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap());
+    // Rows of 3 at the same height.
+    let mut rows: Vec<Vec<(u32, f32, f32, f32)>> = Vec::new();
+    for c in cps {
+        match rows.last_mut() {
+            Some(r) if (r[0].2 - c.2).abs() < 0.012 => r.push(c),
+            _ => rows.push(vec![c]),
+        }
+    }
+    let mut out = Vec::new();
+    for mut row in rows.into_iter().filter(|r| r.len() == 3) {
+        row.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+        let (top, bottom) = (row[0].2, row[0].3);
+        // The party name: the line just above the CP row, near the middle, not a header.
+        let Some(name) = lines
+            .iter()
+            .filter(|l| l.b < top && top - l.b < 0.075 && l.cx() > 0.3 && l.cx() < 0.7 && l.r - l.l < 0.45 && league_header(&l.text).is_none() && !up(&l.text).starts_with("MAX CP") && l.text.chars().filter(|c| c.is_alphanumeric()).count() >= 2)
+            .max_by(|a, b| a.b.partial_cmp(&b.b).unwrap())
+        else { continue };
+        // Names under the cards (~0.1 below the CP), words split into the 3 columns.
+        let mut names: [Option<String>; 3] = [None, None, None];
+        for l in lines.iter().filter(|l| l.t > bottom + 0.06 && l.t < bottom + 0.16) {
+            let words: Vec<&str> = l.text.split_whitespace().collect();
+            let k = words.len() as f32;
+            for (j, w) in words.iter().enumerate() {
+                let cx = l.l + (l.r - l.l) * (j as f32 + 0.5) / k;
+                let col = row.iter().enumerate().min_by(|a, b| (a.1 .1 - cx).abs().partial_cmp(&(b.1 .1 - cx).abs()).unwrap()).map(|x| x.0).unwrap();
+                if (row[col].1 - cx).abs() < 0.12 && w.chars().filter(|c| c.is_alphanumeric()).count() >= 2 {
+                    names[col] = Some(w.to_string());
+                }
+            }
+        }
+        // The game's own suggestion under Gyms & Raids isn't a saved party.
+        if up(&name.text).starts_with("RECOMMENDED") {
+            continue;
+        }
+        let league = headers.iter().filter(|h| h.1 < name.t).max_by(|a, b| a.1.partial_cmp(&b.1).unwrap()).map(|h| h.0);
+        out.push(Fact::BattleParty {
+            league: league.map(str::to_string),
+            name: name.text.trim().to_string(),
+            members: row.iter().zip(names).map(|(c, n)| (c.0, n)).collect(),
+        });
+    }
+    out
+}
+
 /// All facts for a screen label (from the classifier).
 pub fn read(label: &str, lines: &[Line]) -> Vec<Fact> {
     let mut out = counters(lines);
@@ -810,6 +901,7 @@ pub fn read(label: &str, lines: &[Line]) -> Vec<Fact> {
         "gym_detail" => gym_detail(lines),
         "gym_badges" => gym_badges(lines),
         "buddy_history" => buddy_history(lines),
+        "battle_parties" => battle_parties(lines),
         "medal_detail" => medal_detail(lines),
         "research_today" => gym_defenders(lines),
         "transfer_dialog" => transfer_dialog(lines),

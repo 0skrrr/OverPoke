@@ -384,3 +384,26 @@ fn friend_page_under_profile_tabs() {
     assert_eq!(content_label(&l), Some("friend_profile"));
     assert!(read("profile_me", &l).iter().all(|f| !matches!(f, Fact::TrainerStat { .. })));
 }
+
+#[test]
+fn battle_parties() {
+    let read = |k: &str| overpoke_core::screens::battle_parties(&overpoke_core::detail::parse_lines(
+        &std::fs::read_to_string(format!("{}/tests/fixtures/parties_{k}.txt", env!("CARGO_MANIFEST_DIR"))).unwrap(),
+    ));
+    use overpoke_core::screens::Fact::BattleParty;
+    // Names merged on one line are split into the 3 columns.
+    let f = read("110743");
+    assert_eq!(f, vec![BattleParty { league: Some("master".into()), name: "Master01".into(), members: vec![
+        (3313, Some("HHO3QFFFH".into())), (2467, Some("RRO3SFCFH93".into())), (2469, Some("PPO3TFDEJG40".into())),
+    ] }]);
+    // Under Gyms & Raids, the game's "Recommended Battle Party" below is left out.
+    let f = read("110753");
+    assert_eq!(f.len(), 1);
+    assert!(matches!(&f[0], BattleParty { league: Some(l), name, members } if l == "raids" && name == "RaidDragon01" && members[1] == (2547, Some("RRONRDDFT91".into()))));
+    // Names scrolled off: CPs only.
+    assert!(matches!(&read("110735")[0], BattleParty { name, members, .. } if name == "Ultra01" && members.iter().all(|m| m.1.is_none())));
+    // Two "Recommended" cards: the first one's names row isn't the second one's party name.
+    assert!(read("110800").is_empty(), "{:?}", read("110800"));
+    // The party editor ("SELECT YOUR POKÉMON!") isn't the list.
+    assert!(read("110812").is_empty());
+}

@@ -562,7 +562,7 @@ class CaptureService : Service() {
         private val SCAN_LABELS = setOf(
             DETAIL, APPRAISAL, ENCOUNTER, "weather", "tags", "friends_list", "friend_profile", "gift_open", "items", "eggs",
             "egg_detail", "profile_me", "storage_grid", "storage_search", "tag_assign",
-            "gym_detail", "gym_badges", "buddy_history", "dialog", "research_today",
+            "gym_detail", "gym_badges", "buddy_history", "dialog", "research_today", "battle_parties",
         )
 
         fun start(ctx: Context, resultCode: Int, data: Intent) {
