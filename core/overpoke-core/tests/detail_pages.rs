@@ -295,3 +295,18 @@ fn vivillon_patterns() {
     assert!(fingerprint(img.as_raw(), w as usize, h as usize, w as usize * 4, 4, &parse_lines("0.2 0.1 0.4 0.2\tPOWER UP\n")).is_none());
     assert!(fingerprint(img.as_raw(), w as usize, h as usize, w as usize * 4, 4, &parse_lines("0.2528 0.2000 0.4130 0.2880\tEVOLVE\n")).is_none());
 }
+
+#[test]
+fn qq_nicknames_exeggutor_and_flabebe() {
+    let gd = embedded().unwrap();
+    // Alolan Exeggutor: the neck hides a CP digit ("CP257" for 2547); candy + types still tell it.
+    let l = lines("detail_qq_095143");
+    let s = resolve(gd, &l).expect("exeggutor");
+    assert_eq!(s.species.id, "exeggutor_alolan");
+    // Flabébé: the candy has accents.
+    let l = lines("detail_qq_095203");
+    let p = read_page(&l);
+    eprintln!("{:?} {:?} {:?} {:?}", p.candy, p.cp, p.hp_max, p.stardust_cost);
+    let s = resolve(gd, &l).expect("flabebe");
+    assert_eq!(s.species.id, "flabebe");
+}

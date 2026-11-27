@@ -304,6 +304,8 @@ fn candidate_species(gd: &'static GameData, page: &DetailPage, species_hint: Opt
                 "nidoranmale" => "NIDORAN MALE".to_string(),
                 _ => c.clone(),
             };
+            // "FLABÉBÉ CANDY": the families are named without accents.
+            let c = &fold_accents(c);
             let family = format!("FAMILY_{}", c.replace(['.', '\''], "").replace([' ', '-'], "_"));
             out = gd.species.iter().filter(|s| s.family == family).collect();
             // Pokémon that never evolve (Sableye, Tauros, most legendaries) have no family in the
@@ -350,6 +352,25 @@ fn candidate_species(gd: &'static GameData, page: &DetailPage, species_hint: Opt
     // Shadow variants are handled via the stardust factor; mega forms never appear here.
     out.retain(|s| !s.has(tag::SHADOW) && !s.has(tag::MEGA) && !s.has(tag::SUPER_MEGA));
     out
+}
+
+/// "FLABÉBÉ" → "FLABEBE" (candy names on screen keep the accents the game data drops).
+fn fold_accents(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            'É' | 'È' | 'Ê' | 'Ë' => 'E',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'Á' | 'À' | 'Â' | 'Ä' => 'A',
+            'á' | 'à' | 'â' | 'ä' => 'a',
+            'Í' | 'Ï' => 'I',
+            'í' | 'ï' => 'i',
+            'Ó' | 'Ö' | 'Ô' => 'O',
+            'ó' | 'ö' | 'ô' => 'o',
+            'Ú' | 'Ü' => 'U',
+            'ú' | 'ü' => 'u',
+            _ => c,
+        })
+        .collect()
 }
 
 /// Resolve species and IVs. Returns `None` if the page doesn't contain enough to identify them.
@@ -400,6 +421,10 @@ pub fn resolve_prefer(gd: &'static GameData, lines: &[Line], ivs: Option<[u8; 3]
     } else {
         vec![(1.0, false, false), (1.2, true, false), (0.9, false, true)]
     };
+    // A CP partly hidden by the Pokémon ("CP257" for 2547 behind Alolan Exeggutor's neck) fits no
+    // IVs: then it's read as hidden, and HP with the stardust cost pin the IVs down.
+    let fallback = cp > 0 && page.hp_max.is_some() && (ivs.is_some() || page.stardust_cost.is_some());
+    for cp in std::iter::once(cp).chain(fallback.then_some(0)) {
     for &(factor, shadow, purified) in &factors {
         for s in &species {
             let level_range = page.stardust_cost.and_then(|c| {
@@ -436,9 +461,11 @@ pub fn resolve_prefer(gd: &'static GameData, lines: &[Line], ivs: Option<[u8; 3]
                     .iter()
                     .filter_map(|m| known.iter().find(|k| normalize(k) == normalize(m)).cloned())
                     .collect();
+                let page = if cp == 0 { DetailPage { cp: None, ..page } } else { page };
                 return Some(Scan { page, species: s, shadow, purified, candidates, moves });
             }
         }
+    }
     }
     None
 }
@@ -482,6 +509,7 @@ pub fn read_scrolled(gd: &'static GameData, lines: &[Line], species_id: &str) ->
     let s = gd.species(species_id)?;
     let page = read_page(lines);
     let candy_ok = page.candy.as_ref().is_none_or(|c| {
+        let c = &fold_accents(c);
         let family = format!("FAMILY_{}", c.replace(['.', '\''], "").replace([' ', '-'], "_"));
         s.family == family || gd.species_by_name(c).iter().any(|x| x.id == s.id || (!x.family.is_empty() && x.family == s.family))
     });
