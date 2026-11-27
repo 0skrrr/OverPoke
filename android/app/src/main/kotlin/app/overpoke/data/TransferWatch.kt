@@ -55,6 +55,10 @@ object TransferWatch {
         pending = null
         selected.clear()
         if (p == null || now - p.at > CONFIRM_WINDOW_MS) return
+        // Pokémon seen in storage after this moment are still there (see SpeciesSweep).
+        db.insertWithOnConflict("counter", null, ContentValues().apply {
+            put("key", "last_transfer"); put("value", p.count); put("at", now)
+        }, SQLiteDatabase.CONFLICT_REPLACE)
         if (p.ids.isEmpty() || p.ids.size > p.count) {
             ActivityLog.add("Transferred ${p.count} Pokémon, but OverPoke couldn't tell which (${p.ids.size} seen selected): open storage to update")
             return

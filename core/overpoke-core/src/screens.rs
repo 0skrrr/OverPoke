@@ -449,15 +449,25 @@ pub fn is_select_button(text: &str) -> bool {
     t.starts_with("TAG(") || t.starts_with("TRANSFER(")
 }
 
-/// OverPoke names on the grid with no card CP read for them: (name, its line). Only names whose
-/// check character is right, so a stray word never becomes a card.
+/// A whole OverPoke name, or one OCR misread (5 as S, 2 as Z…): the doubled purpose letter and
+/// the full length. The app only accepts a misread one when it has the shape of exactly one
+/// saved name, so a stray word never becomes a card.
+fn looks_like_overpoke_name(w: &str) -> bool {
+    if crate::naming::parse(w).is_some() {
+        return true;
+    }
+    let c: Vec<char> = w.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_uppercase()).collect();
+    (10..=12).contains(&c.len()) && c[0] == c[1] && crate::naming::Purpose::from_letter(c[0]).is_some()
+}
+
+/// OverPoke names on the grid with no card CP read for them: (name, its line).
 pub fn name_only_cards<'a>(lines: &'a [Line], cards: &[Fact]) -> Vec<(String, &'a Line)> {
     let used: Vec<String> = cards.iter().filter_map(|f| if let Fact::GridCard { name, .. } = f { Some(name.to_uppercase()) } else { None }).collect();
     let mut out: Vec<(String, &Line)> = Vec::new();
     for l in lines.iter().filter(|l| l.t > 0.17 && l.b < 0.985) {
         for w in l.text.split_whitespace() {
             let w = w.trim_matches(|ch: char| !ch.is_alphanumeric());
-            if w.len() < 9 || crate::naming::parse(w).is_none() || used.contains(&w.to_uppercase()) || out.iter().any(|(n, _)| n.eq_ignore_ascii_case(w)) {
+            if w.len() < 9 || !looks_like_overpoke_name(w) || used.contains(&w.to_uppercase()) || out.iter().any(|(n, _)| n.eq_ignore_ascii_case(w)) {
                 continue;
             }
             out.push((w.to_string(), l));

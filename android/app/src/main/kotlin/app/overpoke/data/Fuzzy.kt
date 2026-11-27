@@ -10,6 +10,26 @@ object Fuzzy {
     fun nameKey(s: String) = s.uppercase().filter { it.isLetterOrDigit() }
         .map { when (it) { 'O' -> '0'; 'I', 'L' -> '1'; else -> it } }.joinToString("")
 
+    /**
+     * Folds the characters OCR keeps swapping on game cards (5/S, 2/Z, 8/B, 6/G, 0/O/D/Q, 1/I/L)
+     * into one: a misread OverPoke name still has the same shape as the saved one.
+     */
+    fun shapeKey(s: String) = nameKey(s).map {
+        when (it) { 'S' -> '5'; 'Z' -> '2'; 'B' -> '8'; 'G' -> '6'; 'D', 'Q' -> '0'; else -> it }
+    }.joinToString("")
+
+    /**
+     * A saved Pokémon whose full OverPoke name has the same shape as a misread card name. Only a
+     * single match counts, and when the card shows a CP the saved one must agree (or be unknown).
+     */
+    fun findByShape(db: SQLiteDatabase, name: String, cp: Int): Long? {
+        val key = shapeKey(name)
+        if (key.length < 9 || key[0] != key[1]) return null
+        return db.rawQuery("SELECT id, nickname, cp FROM pokemon WHERE nickname IS NOT NULL AND oid IS NOT NULL AND gone_at IS NULL", null).use { c ->
+            buildList { while (c.moveToNext()) if (shapeKey(c.getString(1)) == key && (cp == 0 || c.getInt(2) == 0 || c.getInt(2) == cp)) add(c.getLong(0)) }
+        }.singleOrNull()
+    }
+
     /** Levenshtein distance, giving up early once it exceeds `limit`. */
     fun distance(a: String, b: String, limit: Int): Int {
         if (kotlin.math.abs(a.length - b.length) > limit) return limit + 1

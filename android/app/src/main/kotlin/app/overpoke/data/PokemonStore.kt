@@ -464,6 +464,13 @@ object PokemonStore {
                 db.execSQL("DELETE FROM trainer_stat WHERE key = 'name' AND value IN (SELECT trainer_name FROM friend WHERE gone_at IS NULL)")
                 prefs.edit().putInt("cleanup_version", 7).apply()
             }
+            if (prefs.getInt("cleanup_version", 0) < 8) {
+                // When storage last lost Pokémon to a transfer: purpose searches count what was seen since.
+                Db.get(ctx).writableDatabase.execSQL(
+                    "INSERT OR IGNORE INTO counter (key, value, at) SELECT 'last_transfer', 0, MAX(gone_at) FROM pokemon WHERE gone_at IS NOT NULL HAVING MAX(gone_at) IS NOT NULL",
+                )
+                prefs.edit().putInt("cleanup_version", 8).apply()
+            }
             return
         }
         if (prefs.getInt("cleanup_version", 0) < 4) {

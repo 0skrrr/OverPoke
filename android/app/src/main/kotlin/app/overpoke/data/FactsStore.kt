@@ -74,9 +74,9 @@ object FactsStore {
             // species whose CP isn't among them no longer exist.
             if (searchFact != null && searchTag == null) {
                 val cps = (0 until facts.length()).map { facts.getJSONObject(it) }.filter { it.getString("kind") == "gridCard" }.map { it.getInt("cp") }.filter { it > 0 }
-                val oids = (0 until facts.length()).map { facts.getJSONObject(it) }.filter { it.getString("kind") == "gridCard" && !it.isNull("oid") }.map { it.getInt("oid") }
                 SpeciesSweep.onSearch(db, searchFact.getString("query"), searchFact.getInt("results"), cps, now)
-                SpeciesSweep.onNameSearch(db, searchFact.getString("query"), searchFact.getInt("results"), oids, now)
+                // Every card identified, also those whose name was misread (matched by CP and name).
+                SpeciesSweep.onNameSearch(db, searchFact.getString("query"), searchFact.getInt("results"), cards, now)
             }
             // Storage in normal mode (cards shown, not selecting): a waiting transfer went through.
             val kinds = (0 until facts.length()).map { facts.getJSONObject(it).getString("kind") }
@@ -365,6 +365,7 @@ object FactsStore {
             ).use { c -> if (c.moveToFirst()) c.getLong(0) else null }
         } else {
             Fuzzy.findByNickname(db, f.getString("name"), f.getInt("cp"))
+                ?: Fuzzy.findByShape(db, f.getString("name"), f.getInt("cp"))
         }
         // A Pokémon so big it covers its CP on its own page (Dragonite, Alolan Exeggutor) is saved
         // with CP 0: its card, with its (long) name, is it, and tells the CP. A long name can be
@@ -418,8 +419,17 @@ object FactsStore {
             if (!c.moveToFirst()) return@use null
             val id = c.getLong(0)
             val offered = c.getString(2)
-            if (offered != null && c.getString(1) != offered && Fuzzy.nameKey(offered) == Fuzzy.nameKey(f.getString("name"))) {
+            val card = f.getString("name")
+            val stored = c.getString(1)
+            if (offered != null && stored != offered && Fuzzy.nameKey(offered) == Fuzzy.nameKey(card)) {
                 db.update("pokemon", ContentValues().apply { put("nickname", offered) }, "id = ?", arrayOf(id.toString()))
+            } else if (stored != null && Fuzzy.nameKey(card).length == Fuzzy.nameKey(stored).length &&
+                Fuzzy.nameKey(card).take(2) != Fuzzy.nameKey(stored).take(2) &&
+                Fuzzy.nameKey(card).let { it[0] == it[1] && it[0] in "PRHCTBXQ" } && Fuzzy.shapeKey(card).drop(2) == Fuzzy.shapeKey(stored).drop(2)
+            ) {
+                // The user changed the purpose letters by hand (QQ… → XX…): their name wins.
+                val fixed = stored.replaceRange(0, 2, Fuzzy.nameKey(card).take(2))
+                db.update("pokemon", ContentValues().apply { put("nickname", fixed) }, "id = ?", arrayOf(id.toString()))
             }
             id
         }
@@ -566,37 +576,37 @@ object SpeciesSweep {
 
     private class Session(val query: String, var at: Long) { val cps = HashMap<Int, Int>() ; var seenTotal = 0 }
 
-    private class NameSession(val prefix: String, var at: Long) { val oids = HashSet<Int>() }
+    private class NameSession(val prefix: String, var at: Long) { val ids = HashSet<Long>() }
     private var nameSession: NameSession? = null
 
     /**
-     * A search for a purpose ("xx", "qq"): the game lists the Pokémon named that way. Once every
-     * result has been seen, OverPoke-named Pokémon saved with that name that weren't among them
-     * have left (a multi-transfer whose selection OverPoke didn't fully see). A Pokémon renamed
-     * while OverPoke wasn't watching would look the same, so it only ever retires as many as
-     * OverPoke counts above the game's own storage count.
+     * A search for a purpose ("xx", "qq"): the game lists the Pokémon named that way. OverPoke-named
+     * Pokémon saved with that name that weren't seen since the last transfer, while all the others
+     * were, have left: a multi-transfer whose selection OverPoke didn't fully see. "Seen" is every
+     * storage page since then (this scroll and earlier ones), so the gaps fill in as storage is
+     * browsed normally: no careful sweep needed. Only exactly as many as the game lists fewer are
+     * retired, and never more than OverPoke counts above the game's storage count (a Pokémon
+     * renamed while OverPoke wasn't watching looks the same). One seen again comes back.
      */
-    fun onNameSearch(db: SQLiteDatabase, query: String, results: Int, oids: List<Int>, now: Long) {
+    fun onNameSearch(db: SQLiteDatabase, query: String, results: Int, ids: List<Long>, now: Long) {
         val q = query.trim().uppercase()
         if (q.length != 2 || q[0] != q[1] || q[0] !in "PRHCTBXQ" || results <= 0) return
         val s = nameSession?.takeIf { it.prefix == q && now - it.at < 120_000 } ?: NameSession(q, now).also { nameSession = it }
         s.at = now
-        s.oids += oids
-        if (s.oids.size < results) return
-        nameSession = null
+        s.ids += ids
+        val since = db.rawQuery("SELECT at FROM counter WHERE key = 'last_transfer'", null).use { c -> if (c.moveToFirst()) c.getLong(0) else null }
         val expected = db.rawQuery(
-            "SELECT id, oid, nickname, cp FROM pokemon WHERE gone_at IS NULL AND oid IS NOT NULL AND nickname IS NOT NULL", null,
-        ).use { c -> buildList { while (c.moveToNext()) if (Fuzzy.nameKey(c.getString(2)).startsWith(q)) add(listOf(c.getLong(0), c.getInt(1), c.getString(2), c.getInt(3))) } }
-        val unseen = expected.filter { (it[1] as Int) !in s.oids }
-        if (unseen.isEmpty()) return
+            "SELECT id, oid, nickname, cp, last_seen FROM pokemon WHERE gone_at IS NULL AND oid IS NOT NULL AND nickname IS NOT NULL", null,
+        ).use { c -> buildList { while (c.moveToNext()) if (Fuzzy.nameKey(c.getString(2)).startsWith(q)) add(listOf(c.getLong(0), c.getInt(1), c.getString(2), c.getInt(3), c.getLong(4))) } }
+        val unseen = expected.filter { (it[0] as Long) !in s.ids && (since == null || (it[4] as Long) < since) }
+        // This scroll alone saw every result, or everything but the leavers was seen since the last transfer.
+        val complete = s.ids.size >= results || (since != null && unseen.size == expected.size - results)
+        if (unseen.isEmpty() || !complete || unseen.size != expected.size - results) return
         val alive = db.rawQuery("SELECT COUNT(*) FROM pokemon WHERE gone_at IS NULL", null).use { c -> c.moveToFirst(); c.getInt(0) }
         val game = db.rawQuery("SELECT value FROM counter WHERE key = 'storage' AND at > ?", arrayOf((now - 3_600_000L).toString()))
             .use { c -> if (c.moveToFirst()) c.getInt(0) else null } ?: return
-        val surplus = alive - game
-        if (unseen.size > surplus) {
-            app.overpoke.capture.ActivityLog.add("Search \"$query\": ${unseen.size} named Pokémon not shown, but OverPoke counts only $surplus too many: left as they are (${unseen.joinToString { it[2] as String }})")
-            return
-        }
+        if (unseen.size > alive - game) return
+        nameSession = null
         for (g in unseen) db.update("pokemon", ContentValues().apply { put("gone_at", now) }, "id = ?", arrayOf(g[0].toString()))
         app.overpoke.capture.ActivityLog.add("Search \"$query\": not in storage any more: " + unseen.joinToString { "${it[2]} CP${it[3]}" })
     }
