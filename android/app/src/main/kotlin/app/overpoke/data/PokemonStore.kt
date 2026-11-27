@@ -471,6 +471,17 @@ object PokemonStore {
                 )
                 prefs.edit().putInt("cleanup_version", 8).apply()
             }
+            if (prefs.getInt("cleanup_version", 0) < 9) {
+                // The user confirmed (27 Nov 2026): the Pokémon not seen since the transfer of 26 Nov
+                // 08:08 are gone. Any seen since then is left alone.
+                val db = Db.get(ctx).writableDatabase
+                db.execSQL(
+                    """UPDATE pokemon SET gone_at = ? WHERE gone_at IS NULL AND id IN (384,383,411,400,404,409,635,341,441,478,13,784,789,859,363,182,972,1210,994,1045)
+                       AND last_seen < (SELECT at FROM counter WHERE key = 'last_transfer')""",
+                    arrayOf<Any>(System.currentTimeMillis()),
+                )
+                prefs.edit().putInt("cleanup_version", 9).apply()
+            }
             return
         }
         if (prefs.getInt("cleanup_version", 0) < 4) {
