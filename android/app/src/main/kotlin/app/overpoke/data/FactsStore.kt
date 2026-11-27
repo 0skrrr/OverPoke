@@ -391,7 +391,9 @@ object FactsStore {
         } else if (species == null) {
             // A card showing a nickname says neither the species nor which Pokémon it is, and OCR
             // reads nicknames differently each time: creating one here made hundreds of ghosts.
-            // It's added when its detail page is opened.
+            // It's added when its detail page is opened. Until then it's only counted (by its CP),
+            // so the storage count can be checked (see SpeciesSweep.onStorageCount).
+            if (f.getInt("cp") > 0) SpeciesSweep.unknownCard(db, f.getInt("cp"), f.getString("name"), now)
             null
         } else {
             db.insert("pokemon", null, ContentValues().apply {
@@ -409,13 +411,17 @@ object FactsStore {
     private fun editedGridCard(db: SQLiteDatabase, f: JSONObject, e: JSONObject, now: Long): Long? {
         val iv = e.getJSONArray("iv")
         val row = db.rawQuery(
-            "SELECT id, nickname, suggested_name FROM pokemon WHERE oid = ? AND iv_atk = ? AND iv_def = ? AND iv_sta = ? AND gone_at IS NULL",
+            // Gone ones too: one wrongly retired (renamed while a search counted it missing) comes
+            // back. Never one seen leaving in a transfer, and never at a lower CP than saved: any
+            // name can happen to read like an edited one (a Dialga nicknamed like a transferred Clamperl).
+            """SELECT id, nickname, suggested_name, cp FROM pokemon p WHERE oid = ? AND iv_atk = ? AND iv_def = ? AND iv_sta = ?
+               AND NOT EXISTS (SELECT 1 FROM pokemon_event e WHERE e.pokemon_id = p.id AND e.kind = 'transferred')""",
             arrayOf(e.getInt("oid").toString(), iv.getInt(0).toString(), iv.getInt(1).toString(), iv.getInt(2).toString()),
-        ).use { c -> if (c.moveToFirst()) Triple(c.getLong(0), c.getString(1), c.getString(2)) else null } ?: return null
+        ).use { c -> if (c.moveToFirst() && (f.getInt("cp") == 0 || c.getInt(3) == 0 || f.getInt("cp") >= c.getInt(3))) Triple(c.getLong(0), c.getString(1), c.getString(2)) else null } ?: return null
         val letters = Fuzzy.nameKey(f.getString("name")).take(2)
         val base = row.second ?: row.third ?: f.getString("name")
         val cv = ContentValues().apply {
-            put("last_seen", now)
+            put("last_seen", now); putNull("gone_at")
             if (f.getInt("cp") > 0) put("cp", f.getInt("cp"))
             if (Fuzzy.nameKey(base).take(2) != letters || row.second == null) put("nickname", letters + base.drop(2))
         }
@@ -640,10 +646,43 @@ object SpeciesSweep {
      * haven't been seen anywhere since the last transfer, those are the ones that left (unnamed
      * ones and custom nicknames included, which no purpose search lists). One seen again comes back.
      */
+    private fun unknownTable(db: SQLiteDatabase) = db.execSQL(
+        "CREATE TABLE IF NOT EXISTS unknown_card (cp INTEGER PRIMARY KEY, name TEXT NOT NULL, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, scans INTEGER NOT NULL)",
+    )
+
+    /**
+     * A card that matches no saved Pokémon (a gym defender with a nickname of the user's own, never
+     * opened): the game counts it in storage, so OverPoke must too. Counted once seen in two scans
+     * (a misread CP rarely repeats), forgotten once a saved Pokémon has that CP.
+     */
+    fun unknownCard(db: SQLiteDatabase, cp: Int, name: String, now: Long) {
+        // A cut-off or misread name of a saved Pokémon with this CP: not unknown.
+        if (db.rawQuery("SELECT 1 FROM pokemon WHERE gone_at IS NULL AND cp = ? LIMIT 1", arrayOf(cp.toString())).use { it.moveToFirst() }) return
+        unknownTable(db)
+        db.execSQL(
+            "UPDATE unknown_card SET scans = scans + (CASE WHEN last_seen <> ? THEN 1 ELSE 0 END), last_seen = ? WHERE cp = ?",
+            arrayOf<Any>(now, now, cp),
+        )
+        db.execSQL("INSERT OR IGNORE INTO unknown_card (cp, name, first_seen, last_seen, scans) VALUES (?, ?, ?, ?, 1)", arrayOf<Any>(cp, name, now, now))
+    }
+
     fun onStorageCount(db: SQLiteDatabase, game: Int, now: Long) {
         val since = db.rawQuery("SELECT at FROM counter WHERE key = 'last_transfer'", null).use { c -> if (c.moveToFirst()) c.getLong(0) else null } ?: return
+        // A Pokémon first read by its species card ("Clefairy CP 250"), then named and saved again by
+        // its OverPoke name: the unnamed reading, never seen after the named one appeared, is it.
+        db.execSQL(
+            """UPDATE pokemon SET gone_at = ? WHERE gone_at IS NULL AND oid IS NULL AND nickname IS NULL AND cp > 0 AND EXISTS (
+                 SELECT 1 FROM pokemon n WHERE n.oid IS NOT NULL AND n.gone_at IS NULL AND n.species_id = pokemon.species_id
+                 AND n.cp = pokemon.cp AND n.first_seen >= pokemon.last_seen - 600000)""",
+            arrayOf<Any>(now),
+        )
+        unknownTable(db)
+        val unknown = db.rawQuery(
+            "SELECT COUNT(*) FROM unknown_card u WHERE scans >= 2 AND last_seen >= ? AND NOT EXISTS (SELECT 1 FROM pokemon p WHERE p.gone_at IS NULL AND p.cp = u.cp)",
+            arrayOf(since.toString()),
+        ).use { c -> c.moveToFirst(); c.getInt(0) }
         val alive = db.rawQuery("SELECT COUNT(*) FROM pokemon WHERE gone_at IS NULL", null).use { c -> c.moveToFirst(); c.getInt(0) }
-        val surplus = alive - game
+        val surplus = alive - (game - unknown)
         if (surplus <= 0) return
         val unseen = db.rawQuery(
             "SELECT id, COALESCE(nickname, species_id), cp FROM pokemon WHERE gone_at IS NULL AND last_seen < ?", arrayOf(since.toString()),
