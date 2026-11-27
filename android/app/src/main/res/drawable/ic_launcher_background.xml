@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- OverPoke icon background: deep teal → indigo gradient. -->
+<!-- OverPoke icon background: an overworld map, sky fading into grass, with two faint roads. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp" android:height="108dp"
@@ -7,8 +7,12 @@
     <path android:pathData="M0,0h108v108h-108z">
         <aapt:attr name="android:fillColor">
             <gradient android:type="linear"
-                android:startX="0" android:startY="0" android:endX="108" android:endY="108"
-                android:startColor="#FF0F766E" android:endColor="#FF312E81" />
+                android:startX="0" android:startY="0" android:endX="0" android:endY="108"
+                android:startColor="#FF4FC3F7" android:centerColor="#FF7FD99A" android:endColor="#FF2E9E5B" />
         </aapt:attr>
     </path>
+    <path android:strokeColor="#40FFFFFF" android:strokeWidth="5" android:strokeLineCap="round"
+        android:pathData="M-4,78 C26,66 48,92 112,70" />
+    <path android:strokeColor="#33FFFFFF" android:strokeWidth="4" android:strokeLineCap="round"
+        android:pathData="M78,112 C72,84 90,62 84,-4" />
 </vector>

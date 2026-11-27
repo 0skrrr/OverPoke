@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Themed icon: the bubble with the bars cut out, one colour (the launcher tints it). -->
+<!-- Themed icon: the pin with the ball's band and button cut out, one colour (the launcher tints it). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
     <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
-        android:pathData="M42,32 H66 A10,10 0 0 1 76,42 V60 A10,10 0 0 1 66,70 H52 L40,81 L42,70 A10,10 0 0 1 32,60 V42 A10,10 0 0 1 42,32 Z M43.5,40.5 h17 a2.75,2.75 0 0 1 0,5.5 h-17 a2.75,2.75 0 0 1 0,-5.5 z M43.5,48.5 h9 a2.75,2.75 0 0 1 0,5.5 h-9 a2.75,2.75 0 0 1 0,-5.5 z M43.5,56.5 h21 a2.75,2.75 0 0 1 0,5.5 h-21 a2.75,2.75 0 0 1 0,-5.5 z" />
+        android:pathData="M54,82 L37.8,58.9 A22,22 0 1 1 70.2,58.9 Z M37,42.4 h10.2 a7,7 0 0 1 13.6,0 h10.2 v3.2 h-10.2 a7,7 0 0 1 -13.6,0 h-10.2 z M50,44 a4,4 0 1 0 8,0 a4,4 0 1 0 -8,0 z" />
 </vector>
