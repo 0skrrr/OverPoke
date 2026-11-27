@@ -78,6 +78,9 @@ object FactsStore {
                 // Every card identified, also those whose name was misread (matched by CP and name).
                 SpeciesSweep.onNameSearch(db, searchFact.getString("query"), searchFact.getInt("results"), cards, now)
             }
+            (0 until facts.length()).map { facts.getJSONObject(it) }
+                .firstOrNull { it.getString("kind") == "counter" && it.getString("key") == "storage" }
+                ?.let { SpeciesSweep.onStorageCount(db, it.getInt("value"), now) }
             // Storage in normal mode (cards shown, not selecting): a waiting transfer went through.
             val kinds = (0 until facts.length()).map { facts.getJSONObject(it).getString("kind") }
             if ("gridCard" in kinds && "selectMode" !in kinds && TransferWatch.waiting()) TransferWatch.onDone(db, now)
@@ -632,6 +635,24 @@ object SpeciesSweep {
         for (g in unseen) db.update("pokemon", ContentValues().apply { put("gone_at", now) }, "id = ?", arrayOf(g[0].toString()))
         app.overpoke.capture.ActivityLog.add("Search \"$query\": not in storage any more: " + unseen.joinToString { "${it[2]} CP${it[3]}" })
     }
+    /**
+     * The game's storage count: when exactly as many saved Pokémon as OverPoke counts too many
+     * haven't been seen anywhere since the last transfer, those are the ones that left (unnamed
+     * ones and custom nicknames included, which no purpose search lists). One seen again comes back.
+     */
+    fun onStorageCount(db: SQLiteDatabase, game: Int, now: Long) {
+        val since = db.rawQuery("SELECT at FROM counter WHERE key = 'last_transfer'", null).use { c -> if (c.moveToFirst()) c.getLong(0) else null } ?: return
+        val alive = db.rawQuery("SELECT COUNT(*) FROM pokemon WHERE gone_at IS NULL", null).use { c -> c.moveToFirst(); c.getInt(0) }
+        val surplus = alive - game
+        if (surplus <= 0) return
+        val unseen = db.rawQuery(
+            "SELECT id, COALESCE(nickname, species_id), cp FROM pokemon WHERE gone_at IS NULL AND last_seen < ?", arrayOf(since.toString()),
+        ).use { c -> buildList { while (c.moveToNext()) add(Triple(c.getLong(0), c.getString(1), c.getInt(2))) } }
+        if (unseen.size != surplus) return
+        for (g in unseen) db.update("pokemon", ContentValues().apply { put("gone_at", now) }, "id = ?", arrayOf(g.first.toString()))
+        app.overpoke.capture.ActivityLog.add("Storage shows $game: not in storage any more: " + unseen.joinToString { "${it.second} CP${it.third}" })
+    }
+
     private var session: Session? = null
 
     fun onSearch(db: SQLiteDatabase, query: String, results: Int, cps: List<Int>, now: Long) {
