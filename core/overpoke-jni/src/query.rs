@@ -300,9 +300,12 @@ pub fn scan_facts(label: &str, ocr: &str) -> String {
                     })
                 });
                 let named = overpoke_core::naming::parse(&name);
+                // Purpose letters changed by hand (PP… → XX…): the app confirms it by ID and IVs.
+                let edited = overpoke_core::naming::parse_edited(&name);
                 json!({
                     "kind": "gridCard", "cp": cp, "name": name, "speciesId": sp.map(|s| s.id.clone()),
                     "oid": named.map(|n| n.oid), "iv": named.map(|n| [n.iv.atk, n.iv.def, n.iv.sta]),
+                    "edited": edited.map(|n| json!({ "oid": n.oid, "iv": [n.iv.atk, n.iv.def, n.iv.sta] })),
                 })
             }
             Fact::Weather { condition, boosted } => json!({ "kind": "weather", "condition": condition, "boosted": boosted }),

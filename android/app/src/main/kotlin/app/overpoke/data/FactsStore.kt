@@ -354,6 +354,7 @@ object FactsStore {
      */
     private fun gridCard(db: SQLiteDatabase, f: JSONObject, now: Long, tag: String?): Long? {
         if (!f.isNull("oid")) return namedGridCard(db, f, now)
+        f.optJSONObject("edited")?.let { e -> editedGridCard(db, f, e, now)?.let { return it } }
         val cp = f.getInt("cp").toString()
         val species = f.optStringOrNull("speciesId")
         val id = if (species != null) {
@@ -396,6 +397,27 @@ object FactsStore {
                 put("cp", f.getInt("cp")); put("first_seen", now); put("last_seen", now)
             })
         }
+    }
+
+    /**
+     * A card showing an OverPoke name whose purpose letters the user changed by hand: it counts
+     * only when a saved Pokémon has that very ID and IVs. The user's letters are kept.
+     */
+    private fun editedGridCard(db: SQLiteDatabase, f: JSONObject, e: JSONObject, now: Long): Long? {
+        val iv = e.getJSONArray("iv")
+        val row = db.rawQuery(
+            "SELECT id, nickname, suggested_name FROM pokemon WHERE oid = ? AND iv_atk = ? AND iv_def = ? AND iv_sta = ? AND gone_at IS NULL",
+            arrayOf(e.getInt("oid").toString(), iv.getInt(0).toString(), iv.getInt(1).toString(), iv.getInt(2).toString()),
+        ).use { c -> if (c.moveToFirst()) Triple(c.getLong(0), c.getString(1), c.getString(2)) else null } ?: return null
+        val letters = Fuzzy.nameKey(f.getString("name")).take(2)
+        val base = row.second ?: row.third ?: f.getString("name")
+        val cv = ContentValues().apply {
+            put("last_seen", now)
+            if (f.getInt("cp") > 0) put("cp", f.getInt("cp"))
+            if (Fuzzy.nameKey(base).take(2) != letters || row.second == null) put("nickname", letters + base.drop(2))
+        }
+        db.update("pokemon", cv, "id = ?", arrayOf(row.first.toString()))
+        return row.first
     }
 
     /** A card whose nickname is an OverPoke name: exact identity and IVs straight from the grid. */
