@@ -3,12 +3,14 @@
 
 pub mod appraisal;
 pub mod badges;
+pub mod battle;
 pub mod classify;
 pub mod damage;
 pub mod detail;
 pub mod encounter;
 pub mod gamedata;
 pub mod ivcalc;
+pub mod matchup;
 pub mod naming;
 pub mod pokeid;
 pub mod raid;

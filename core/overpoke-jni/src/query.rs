@@ -468,13 +468,7 @@ pub fn raid_counters(boss_id: &str, tier: i32, weather_types: &str, owned: &str,
     use overpoke_core::raid::{self, Owned};
     let Some(g) = gd() else { return "[]".into() };
     let Some(boss) = g.species(boss_id) else { return "[]".into() };
-    let tier = match tier {
-        1 => RaidTier::One,
-        3 => RaidTier::Three,
-        6 => RaidTier::Mega,
-        7 => RaidTier::MegaLegendary,
-        _ => RaidTier::Five,
-    };
+    let tier: RaidTier = raid_tier(tier);
     let weather: Vec<u8> = weather_types.split(',').filter_map(types::by_name).collect();
     let list: Vec<Value> = serde_json::from_str(owned).unwrap_or_default();
     let mine: Vec<Owned> = list
@@ -504,7 +498,8 @@ pub fn raid_counters(boss_id: &str, tier: i32, weather_types: &str, owned: &str,
             .map(|p| {
                 json!({
                     "id": p.id, "speciesId": p.species.id, "speciesName": p.species.name, "cp": p.cp,
-                    "dps": p.dps, "tdo": p.tdo, "fast": p.fast.name, "charged": p.charged.name,
+                    "dps": p.dps, "tdo": p.tdo, "seconds": p.seconds, "share": p.tdo / tier.hp() as f64,
+                    "fast": p.fast.name, "charged": p.charged.name,
                     "fastType": types::name(p.fast.typ), "chargedType": types::name(p.charged.typ),
                     "assumedMoves": p.assumed_moves, "assumedStats": p.assumed_stats,
                 })
@@ -512,6 +507,122 @@ pub fn raid_counters(boss_id: &str, tier: i32, weather_types: &str, owned: &str,
             .collect(),
     )
     .to_string()
+}
+
+fn raid_tier(tier: i32) -> overpoke_core::damage::RaidTier {
+    use overpoke_core::damage::RaidTier;
+    match tier {
+        1 => RaidTier::One,
+        3 => RaidTier::Three,
+        6 => RaidTier::Mega,
+        7 => RaidTier::MegaLegendary,
+        _ => RaidTier::Five,
+    }
+}
+
+/// Expected result of fighting a raid boss with these parties, used in order and then again
+/// after reviving. `parties`: `[[{"tdo": n, "seconds": n}, …], …]`.
+pub fn raid_outlook(tier: i32, parties: &str) -> String {
+    let list: Vec<Vec<Value>> = serde_json::from_str(parties).unwrap_or_default();
+    let parties: Vec<Vec<(f64, f64)>> = list
+        .iter()
+        .map(|p| p.iter().filter_map(|m| Some((m["tdo"].as_f64()?, m["seconds"].as_f64()?))).collect())
+        .collect();
+    let o = overpoke_core::raid::outlook(raid_tier(tier), &parties);
+    json!({
+        "bossHp": o.boss_hp, "timeLimit": o.time_limit,
+        "runs": o.runs.iter().map(|(share, secs)| json!({ "share": share, "seconds": secs })).collect::<Vec<_>>(),
+        "runsToWin": o.runs_to_win, "secondsToWin": o.seconds_to_win, "soloShare": o.solo_share,
+        "runsInTime": o.runs_in_time, "trainers": o.trainers, "revives": o.revives,
+    })
+    .to_string()
+}
+
+/// How each of my Pokémon does 1-v-1 against each opponent.
+/// `mine`: `[{id, species, cp, iv|null, shadow, fast|null, charged: []}]`, `enemies`: species ids.
+/// Result: one entry per opponent, my Pokémon sorted best first.
+pub fn matchups(league: &str, mine: &str, enemies: &str, shields: u8) -> String {
+    use overpoke_core::matchup;
+    let Some(g) = gd() else { return "[]".into() };
+    let lg = match league {
+        "great" => GREAT,
+        "ultra" => ULTRA,
+        _ => MASTER,
+    };
+    let list: Vec<Value> = serde_json::from_str(mine).unwrap_or_default();
+    let fighters: Vec<(i64, matchup::Fighter)> = list
+        .iter()
+        .filter_map(|o| {
+            let s = g.species(o["species"].as_str()?)?;
+            let iv = o["iv"].as_array().filter(|a| a.len() == 3).map(|a| Ivs {
+                atk: a[0].as_u64().unwrap_or(0) as u8,
+                def: a[1].as_u64().unwrap_or(0) as u8,
+                sta: a[2].as_u64().unwrap_or(0) as u8,
+            });
+            let charged: Vec<String> = o["charged"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+            let f = matchup::mine(g, s, o["cp"].as_u64()? as u32, iv, o["shadow"].as_bool().unwrap_or(false), o["fast"].as_str(), &charged)?;
+            Some((o["id"].as_i64().unwrap_or(-1), f))
+        })
+        .collect();
+    let ids: Vec<String> = serde_json::from_str(enemies).unwrap_or_default();
+    let out: Vec<Value> = ids
+        .iter()
+        .filter_map(|id| {
+            let s = g.species(id)?;
+            let them = matchup::opponent(g, s, lg)?;
+            let mut rows: Vec<(i64, &matchup::Fighter, matchup::Outcome)> =
+                fighters.iter().map(|(i, f)| (*i, f, matchup::simulate(g, f, &them, shields))).collect();
+            rows.sort_by(|a, b| b.2.rating.cmp(&a.2.rating));
+            Some(json!({
+                "enemy": s.id, "enemyName": s.name, "enemyCp": them.c.cp_now(),
+                "enemyMoves": format!("{} / {}", them.fast.name, them.charged.name),
+                "types": s.types.iter().filter(|t| **t != types::NONE).map(|t| types::name(*t)).collect::<Vec<_>>(),
+                "mine": rows.iter().map(|(i, f, o)| json!({
+                    "id": i, "speciesName": f.species.name, "rating": o.rating, "win": o.rating > 500,
+                    "myHpLeft": o.my_hp_left, "theirHpLeft": o.their_hp_left,
+                    "moves": format!("{} / {}", f.fast.name, f.charged.name), "assumedMoves": f.assumed_moves,
+                })).collect::<Vec<_>>(),
+            }))
+        })
+        .collect();
+    Value::Array(out).to_string()
+}
+
+/// A battle screen: `{myName, myOid, myCp, bench, theirCp, theirName}` or "null".
+pub fn battle_screen(ocr: &str) -> String {
+    let lines = overpoke_core::detail::parse_lines(ocr);
+    let Some(b) = overpoke_core::battle::read(&lines) else { return "null".into() };
+    let oid = b.my_name.as_deref().and_then(overpoke_core::naming::parse).map(|p| p.oid);
+    json!({ "myName": b.my_name, "myOid": oid, "myCp": b.my_cp, "bench": b.bench, "theirCp": b.their_cp, "theirName": b.their_name }).to_string()
+}
+
+/// My battling Pokémon (same JSON as `matchups`) rated against the opponent on screen.
+pub fn live_matchup(mine: &str, their_name: &str, their_cp: u32, rocket: bool, shields: u8) -> String {
+    use overpoke_core::matchup;
+    let Some(g) = gd() else { return "null".into() };
+    let Some(s) = overpoke_core::battle::opponent_species(g, their_name, rocket) else { return "null".into() };
+    let Some(them) = matchup::opponent_at_cp(g, s, their_cp) else { return "null".into() };
+    let list: Vec<Value> = serde_json::from_str(mine).unwrap_or_default();
+    let mut rows: Vec<Value> = list
+        .iter()
+        .filter_map(|o| {
+            let sp = g.species(o["species"].as_str()?)?;
+            let iv = o["iv"].as_array().filter(|a| a.len() == 3).map(|a| Ivs {
+                atk: a[0].as_u64().unwrap_or(0) as u8,
+                def: a[1].as_u64().unwrap_or(0) as u8,
+                sta: a[2].as_u64().unwrap_or(0) as u8,
+            });
+            let charged: Vec<String> = o["charged"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+            let f = matchup::mine(g, sp, o["cp"].as_u64()? as u32, iv, o["shadow"].as_bool().unwrap_or(false), o["fast"].as_str(), &charged)?;
+            let r = matchup::simulate(g, &f, &them, shields);
+            Some(json!({
+                "id": o["id"], "speciesName": sp.name, "cp": o["cp"], "rating": r.rating, "win": r.rating > 500,
+                "myHpLeft": r.my_hp_left, "theirHpLeft": r.their_hp_left,
+            }))
+        })
+        .collect();
+    rows.sort_by(|a, b| b["rating"].as_u64().cmp(&a["rating"].as_u64()));
+    json!({ "enemy": s.id, "enemyName": s.name, "mine": rows }).to_string()
 }
 
 /// Scrolled detail page checked against the remembered species: JSON or "null".
@@ -618,4 +729,43 @@ pub fn size_plausible(species_id: &str, weight: &str, height: &str) -> bool {
     let Some(s) = g.species(species_id) else { return true };
     let (w, h) = overpoke_core::gamedata::plausible_size(s, weight.parse().ok(), height.parse().ok());
     w && h
+}
+
+#[cfg(test)]
+mod battle_tests {
+    use super::*;
+
+    #[test]
+    fn matchups_rank_my_party_per_enemy() {
+        let mine = r#"[{"id":1,"species":"machamp","cp":1490,"iv":[5,15,15],"shadow":false,"fast":null,"charged":[]},
+                       {"id":2,"species":"azumarill","cp":1495,"iv":null,"shadow":false,"fast":null,"charged":[]},
+                       {"id":3,"species":"medicham","cp":1497,"iv":[15,15,15],"shadow":false,"fast":"Counter","charged":["Ice Punch"]}]"#;
+        let v: Value = serde_json::from_str(&matchups("great", mine, r#"["snorlax","alakazam","nope"]"#, 1)).unwrap();
+        let a = v.as_array().unwrap();
+        assert_eq!(a.len(), 2);
+        assert_eq!(a[0]["mine"].as_array().unwrap().len(), 3);
+        let best = &a[0]["mine"][0];
+        assert!(best["rating"].as_u64().unwrap() >= a[0]["mine"][2]["rating"].as_u64().unwrap());
+        println!("{}", serde_json::to_string_pretty(&v).unwrap());
+    }
+
+    #[test]
+    fn live_matchup_json() {
+        let mine = r#"[{"id":1,"species":"charizard","cp":2553,"iv":null,"shadow":false,"fast":null,"charged":[]},
+                       {"id":2,"species":"roserade","cp":2334,"iv":null,"shadow":false,"fast":null,"charged":[]}]"#;
+        let v: Value = serde_json::from_str(&live_matchup(mine, "Trevenant", 6615, true, 1)).unwrap();
+        assert_eq!(v["enemy"], "trevenant_shadow");
+        assert_eq!(v["mine"][0]["speciesName"], "Charizard"); // fire beats grass/ghost
+        let b: Value = serde_json::from_str(&battle_screen("0.0354 0.0696 0.3955 0.0828\tPP015DFB587 CP 2553\n0.6013 0.0697 0.7203 0.0829\tCP 2909\n0.8164 0.0701 0.9586 0.0836\tPhantump\n")).unwrap();
+        assert_eq!(b["theirName"], "Phantump");
+        assert_eq!(b["myCp"], 2553);
+    }
+
+    #[test]
+    fn outlook_json() {
+        let v: Value = serde_json::from_str(&raid_outlook(5, r#"[[{"tdo":1000,"seconds":20},{"tdo":1000,"seconds":20}]]"#)).unwrap();
+        assert_eq!(v["bossHp"], 15000);
+        assert_eq!(v["timeLimit"], 300.0);
+        assert!(v["trainers"].as_u64().unwrap() >= 2);
+    }
 }

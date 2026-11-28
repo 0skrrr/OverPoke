@@ -324,6 +324,38 @@ pub extern "system" fn Java_app_overpoke_core_NativeCore_raidCounters(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_raidOutlook(mut env: JNIEnv, _c: JClass, tier: jint, parties: JString) -> jstring {
+    let parties = arg(&mut env, &parties);
+    ret(&env, query::raid_outlook(tier, &parties))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_matchups(mut env: JNIEnv, _c: JClass, league: JString, mine: JString, enemies: JString, shields: jint) -> jstring {
+    let (league, mine, enemies) = (arg(&mut env, &league), arg(&mut env, &mine), arg(&mut env, &enemies));
+    ret(&env, query::matchups(&league, &mine, &enemies, shields.clamp(0, 2) as u8))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_battleScreen(mut env: JNIEnv, _c: JClass, ocr: JString) -> jstring {
+    let ocr = arg(&mut env, &ocr);
+    ret(&env, query::battle_screen(&ocr))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_liveMatchup(
+    mut env: JNIEnv,
+    _c: JClass,
+    mine: JString,
+    their_name: JString,
+    their_cp: jint,
+    rocket: jni::sys::jboolean,
+    shields: jint,
+) -> jstring {
+    let (mine, name) = (arg(&mut env, &mine), arg(&mut env, &their_name));
+    ret(&env, query::live_matchup(&mine, &name, their_cp.max(0) as u32, rocket != 0, shields.clamp(0, 2) as u8))
+}
+
+#[no_mangle]
 pub extern "system" fn Java_app_overpoke_core_NativeCore_leagueTeam(mut env: JNIEnv, _c: JClass, league: JString, owned: JString, n: jint, ready: jni::sys::jboolean) -> jstring {
     let (league, owned) = (arg(&mut env, &league), arg(&mut env, &owned));
     ret(&env, query::league_team(&league, &owned, n.clamp(1, 12) as usize, ready != 0))

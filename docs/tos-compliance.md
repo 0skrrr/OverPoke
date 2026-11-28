@@ -30,11 +30,12 @@ Re-check these pages whenever they change. If a rule below starts to conflict wi
 1. **Screen reading (§6 "extract, scrape, or index").** Mitigations: only the user's own screen, only with Android's capture consent each session, processed on-device, never uploaded, never published. The app has no internet permission, so it *cannot* send anything anywhere.
 2. **Friends' data (§6 personal information).** Decision (2026-11-23): keep the friends tracker, because viewing your own saved data outside the game is a core goal. Mitigations: stays local on your phone, never exported, synced or shared. No feature will ever publish or share friend data. Users can wipe it at any time.
 3. **Game data (PvPoke + PokeMiners game-master dump).** We don't datamine; we use files other people published. The game can't see which data an offline app uses, so there's no ban risk here. It's an IP / licence question, not a cheating one. PvPoke is MIT-licensed.
+4. **Live battle matchups.** Decision (2026-11-28, the user's choice after being told the risk): during a trainer or Team GO Rocket battle, the bubble ranks the user's 3 Pokémon against the opponent on screen (1-v-1 simulation from the visible species and CP). This used to be on the "will not build" list as the closest thing to an unfair advantage; it is still not named in the rules. Mitigations: it reads only what the battle screen shows anyone (no hidden state, no opponent energy or move timers, no reading of the game's memory or network), it never taps or types, and it can be turned off (Capture → Battles). It is the riskiest feature in OverPoke.
 
 ## Features we will NOT build (even if technically "read-only")
 
 - Anything that taps, swipes, types or pastes into the game (incl. auto-catch, auto-spin, auto-transfer, auto-rename). Use the official **Explorer Gadget** / GO Plus devices for automation.
-- **Live in-battle assistance** (e.g. opponent energy/move counters during PvP). Not named in the rules, but it's the closest thing to an unfair advantage. Battle *history* after the fact is fine.
+- **Hidden-state battle assistance** (e.g. opponent energy/move-timing counters, charged-move predictions). The live matchup ranking (grey area 4) uses only the visible species and CP; anything that tracks the opponent's energy or times their moves stays off-limits.
 - Maps/scanners of wild spawns, raids or other players.
 - Anything that reads other players' data beyond what the user's own screens show them.
 - Cloud sync, sharing or export of friends' data.

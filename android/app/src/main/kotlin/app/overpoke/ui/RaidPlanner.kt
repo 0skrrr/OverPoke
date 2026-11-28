@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -41,10 +42,18 @@ internal data class Row6(val id: Long, val nickname: String?, val suggested: Str
  * the game's party picker.
  */
 @Composable
-fun RaidPlanner(bossId: String, legendary: Boolean) = Section("Raid boss: my best counters") {
+fun RaidPlanner(bossId: String, tags: List<String>) = Section("Raid boss: my best counters") {
+    val legendary = tags.any { it == "legendary" || it == "mythical" || it == "ultrabeast" }
+    val defaultTier = when {
+        "mega" in tags && legendary -> 7
+        "mega" in tags -> 6
+        legendary -> 5
+        else -> 3
+    }
     val ctx = LocalContext.current
-    var tier by rememberSaveable(bossId) { mutableStateOf(if (legendary) 5 else 3) }
+    var tier by rememberSaveable(bossId) { mutableStateOf(defaultTier) }
     var useWeather by rememberSaveable(bossId) { mutableStateOf(true) }
+    var partyCount by rememberSaveable(bossId) { mutableStateOf(1) }
     val weather = remember { Prefs.boostedTypes(ctx) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf(1 to "Tier 1", 3 to "Tier 3", 5 to "Tier 5", 6 to "Mega", 7 to "Legendary mega").forEach { (t, n) ->
@@ -52,36 +61,96 @@ fun RaidPlanner(bossId: String, legendary: Boolean) = Section("Raid boss: my bes
         }
         if (weather.isNotEmpty()) FilterChip(useWeather, { useWeather = !useWeather }, { Text("Weather: $weather") })
     }
-    val (picks, rows) = remember(bossId, tier, useWeather) { compute(ctx, bossId, tier, if (useWeather) weather else "") }
-    if (picks.length() == 0) {
+    val (owned, rows) = remember { ownedBattleJson(ctx) }
+    val w = if (useWeather) weather else ""
+    // Each further party: the best 6 of the Pokémon not already in an earlier one.
+    val parties = remember(bossId, tier, w, partyCount, owned) {
+        val used = mutableSetOf<Long>()
+        val out = mutableListOf<JSONArray>()
+        for (n in 0 until partyCount) {
+            val left = JSONArray((0 until owned.length()).map { owned.getJSONObject(it) }.filter { it.getLong("id") !in used })
+            val picks = JSONArray(NativeCore.raidCounters(bossId, tier, w, left.toString(), 6))
+            if (picks.length() == 0) break
+            for (i in 0 until picks.length()) used += picks.getJSONObject(i).getLong("id")
+            out += picks
+        }
+        out.toList()
+    }
+    if (parties.isEmpty()) {
         Text("No saved Pokémon to rank yet. Scroll your storage and open some Pokémon first.", style = MaterialTheme.typography.bodySmall)
         return@Section
     }
-    for (i in 0 until picks.length()) {
-        val p = picks.getJSONObject(i)
-        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("${i + 1}.", Modifier.width(24.dp), fontWeight = FontWeight.SemiBold)
-            Column(Modifier.weight(1f)) {
-                Text("${p.getString("speciesName")}  CP ${p.getInt("cp")}", fontWeight = FontWeight.SemiBold)
-                Text(
-                    "${p.getString("fast")} / ${p.getString("charged")}" +
-                        (if (p.getBoolean("assumedMoves")) " (assumed moves)" else "") +
-                        (if (p.getBoolean("assumedStats")) " · IVs unknown" else ""),
-                    style = MaterialTheme.typography.bodySmall,
-                )
+    parties.forEachIndexed { n, picks ->
+        val list = (0 until picks.length()).map { picks.getJSONObject(it) }
+        val share = list.sumOf { it.getDouble("share") }
+        val secs = list.sumOf { it.getDouble("seconds") } + (list.size - 1)
+        Text(
+            "Party ${n + 1}: ${pct(share)} of the boss per run (~${clock(secs)})",
+            Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall,
+        )
+        list.forEachIndexed { i, p ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("${i + 1}.", Modifier.width(24.dp), fontWeight = FontWeight.SemiBold)
+                Column(Modifier.weight(1f)) {
+                    Text("${p.getString("speciesName")}  CP ${p.getInt("cp")}", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "${p.getString("fast")} / ${p.getString("charged")}" +
+                            (if (p.getBoolean("assumedMoves")) " (assumed moves)" else "") +
+                            (if (p.getBoolean("assumedStats")) " · IVs unknown" else ""),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(pct(p.getDouble("share")), fontWeight = FontWeight.SemiBold)
+                    Text("%.1f DPS · %d s".format(p.getDouble("dps"), p.getDouble("seconds").toInt()), style = MaterialTheme.typography.bodySmall)
+                }
             }
-            Text("%.1f DPS".format(p.getDouble("dps")), style = MaterialTheme.typography.bodySmall)
         }
+        Button(onClick = { copySearch(ctx, picks, rows) }, Modifier.fillMaxWidth()) { Text("Copy search for party ${n + 1}") }
+    }
+    if (parties.size == partyCount) {
+        OutlinedButton(onClick = { partyCount++ }, Modifier.fillMaxWidth()) { Text("+ Add another party") }
+    } else {
+        Text("Not enough saved Pokémon left for another party.", style = MaterialTheme.typography.bodySmall)
+    }
+    Text("Paste a search into the search bar when picking your raid party: it shows exactly those Pokémon.", style = MaterialTheme.typography.bodySmall)
+    val outlook = remember(parties, tier) {
+        val arr = JSONArray(parties.map { picks ->
+            JSONArray((0 until picks.length()).map { i -> picks.getJSONObject(i).let { p -> JSONObject().put("tdo", p.getDouble("tdo")).put("seconds", p.getDouble("seconds")) } })
+        })
+        JSONObject(NativeCore.raidOutlook(tier, arr.toString()))
     }
     Spacer(Modifier.padding(4.dp))
-    Button(onClick = { copySearch(ctx, picks, rows) }, Modifier.fillMaxWidth()) { Text("Copy search for these ${picks.length()}") }
+    RaidOutlook(outlook, parties.size)
+}
+
+@Composable
+private fun RaidOutlook(o: JSONObject, parties: Int) {
+    Text(if (parties > 1) "Expected result (parties 1–$parties in turn, revived and repeated)" else "Expected result (party revived and repeated)", style = MaterialTheme.typography.titleSmall)
+    val limit = o.getDouble("timeLimit")
+    KV("Boss HP", "%,d".format(o.getInt("bossHp")))
+    KV("Alone before the ${clock(limit)} timer", pct(o.getDouble("soloShare")) + " (%.1f runs)".format(o.getDouble("runsInTime")))
+    if (!o.isNull("runsToWin")) {
+        KV("Runs to take it down", "${o.getInt("runsToWin")} (~${clock(o.getDouble("secondsToWin"))})")
+        KV("Revives that takes", o.getInt("revives").toString())
+    }
+    val trainers = o.getInt("trainers")
+    KV("Trainers like you needed", if (trainers <= 1) "1: you can solo it" else trainers.toString())
     Text(
-        "Paste it into the search bar when picking your raid party: it shows exactly these Pokémon.",
+        "Estimate from average boss attacks (no dodging), 15 s lost per rejoin. Friendship and other trainers add damage.",
         style = MaterialTheme.typography.bodySmall,
     )
 }
 
-private fun compute(ctx: Context, bossId: String, tier: Int, weather: String): Pair<JSONArray, Map<Long, Row6>> {
+private fun pct(share: Double) = "%.1f%%".format(share * 100)
+
+private fun clock(secs: Double): String = secs.toInt().let { "%d:%02d".format(it / 60, it % 60) }
+
+/**
+ * My saved Pokémon as the battle maths needs them (species, CP, IVs when exact, level, moves,
+ * shadow), plus the name rows used for searches.
+ */
+internal fun ownedBattleJson(ctx: Context): Pair<JSONArray, Map<Long, Row6>> {
     val db = Db.get(ctx).readableDatabase
     val owned = JSONArray()
     val rows = mutableMapOf<Long, Row6>()
@@ -104,8 +173,9 @@ private fun compute(ctx: Context, bossId: String, tier: Int, weather: String): P
             rows[c.getLong(0)] = Row6(c.getLong(0), c.getString(12), c.getString(13))
         }
     }
-    return JSONArray(NativeCore.raidCounters(bossId, tier, weather, owned.toString(), 6)) to rows
+    return owned to rows
 }
+
 
 /**
  * In-game search that selects exactly these Pokémon: an OverPoke-named Pokémon by its name

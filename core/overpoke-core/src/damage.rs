@@ -39,6 +39,10 @@ impl Combatant {
         if self.shadow { d * gd.mult.shadow_def as f64 } else { d }
     }
 
+    pub fn cp_now(&self) -> u32 {
+        ivcalc::cp(self.base, self.iv, self.level_idx)
+    }
+
     pub fn hp(&self) -> u32 {
         ivcalc::hp(self.base, self.iv, self.level_idx)
     }

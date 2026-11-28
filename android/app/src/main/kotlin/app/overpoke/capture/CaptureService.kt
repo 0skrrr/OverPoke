@@ -67,6 +67,12 @@ class CaptureService : Service() {
     private var lastAuditLabel: String? = null
     /** When a Team GO Rocket battle screen was last seen: the next encounter is a shadow catch. */
     private var lastRocketSeen = 0L
+    /** When a Rocket intro (VS screen, leader) was last seen: the battle after it is against shadows. */
+    private var lastRocketIntro = 0L
+    private val battle by lazy { BattleLive(this) }
+    private var lastBattleScan = 0L
+    private var bubbleParams: WindowManager.LayoutParams? = null
+    private var bubbleInBattle = false
     private var auditSaves = 0
 
     // Detail-page scanning: scan once each time a detail page settles (new Pokémon, swipe, power-up).
@@ -160,6 +166,16 @@ class CaptureService : Service() {
 
             val label = res.labelName
             if (label in ROCKET_LABELS) lastRocketSeen = now
+            if (res.known && label in BATTLE_START_LABELS) {
+                battle.reset()
+                if (label != "party_select") lastRocketIntro = now
+            }
+            // Live matchups: read the battle screen every ~1.5 s while a battle is on.
+            if (res.known && label in BATTLE_LABELS && Prefs.battleOverlay(this) && now - lastBattleScan > BATTLE_SCAN_MS) {
+                lastBattleScan = now
+                scanBattle(it, now)
+            }
+            if (res.known && label !in BATTLE_LABELS && bubbleInBattle) placeBubble(false)
             // Forget the current Pokémon only when really leaving its page (a mislabelled frame of
             // the same page, e.g. "egg_detail", must not wipe it), or after 5 minutes.
             if (res.known && TransferWatch.waiting()) {
@@ -192,7 +208,7 @@ class CaptureService : Service() {
 
             if (label != lastLabel) {
                 lastLabel = label
-                if (label !in SCAN_LABELS) main.post { bubble?.text = "● $label" }
+                if (label !in SCAN_LABELS && label !in BATTLE_LABELS) main.post { bubble?.text = "● $label" }
             }
         }
     }
@@ -421,6 +437,36 @@ class CaptureService : Service() {
         main.post { bubble?.text = summary }
     }
 
+    private fun scanBattle(image: android.media.Image, now: Long) {
+        val bmp = toBitmap(image)
+        val text = try {
+            battle.onFrame(ocr.read(bmp), now, rocket = now - lastRocketIntro < ROCKET_WINDOW_MS)
+        } catch (e: Exception) {
+            android.util.Log.w("OverPoke", "battle scan failed", e)
+            null
+        } finally {
+            bmp.recycle()
+        }
+        text?.let { t -> main.post { placeBubble(true); bubble?.text = t } }
+    }
+
+    /** In battle the bubble moves left, below the top bar, so it hides neither side's name/CP. */
+    private fun placeBubble(inBattle: Boolean) {
+        val tv = bubble ?: return
+        val lp = bubbleParams ?: return
+        if (bubbleInBattle == inBattle) return
+        bubbleInBattle = inBattle
+        val h = resources.displayMetrics.heightPixels
+        if (inBattle) {
+            lp.gravity = Gravity.TOP or Gravity.START
+            lp.y = (h * 0.15).toInt()
+        } else {
+            lp.gravity = Gravity.TOP or Gravity.END
+            lp.y = 140
+        }
+        getSystemService(WindowManager::class.java).updateViewLayout(tv, lp)
+    }
+
     private fun scanTracker(image: android.media.Image, guessed: String) {
         val bmp = toBitmap(image)
         val summary = try {
@@ -498,6 +544,7 @@ class CaptureService : Service() {
         }
         wm.addView(tv, lp)
         bubble = tv
+        bubbleParams = lp
     }
 
     private fun buildNotification(): Notification {
@@ -555,6 +602,11 @@ class CaptureService : Service() {
         )
         private val ROCKET_LABELS = setOf("rocket_battle", "rocket_vs", "rocket_leader", "rocket_summary")
         private const val ROCKET_WINDOW_MS = 3 * 60 * 1000L
+        /** Battle screens read for the live matchup overlay (trainer battles share Rocket's layout). */
+        private val BATTLE_LABELS = setOf("rocket_battle", "pvp_battle")
+        /** Screens just before a battle: the next battle is a new team. */
+        private val BATTLE_START_LABELS = setOf("party_select", "rocket_vs", "rocket_leader")
+        private const val BATTLE_SCAN_MS = 1500L
         private const val SETTLE_MS = 600L
         private const val SETTLE_POKEMON_MS = 350L
         private const val MIN_SCAN_GAP_POKEMON_MS = 400L

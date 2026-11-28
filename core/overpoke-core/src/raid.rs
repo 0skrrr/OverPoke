@@ -35,6 +35,8 @@ pub struct Pick {
     pub cp: u32,
     pub dps: f64,
     pub tdo: f64,
+    /// Seconds it lasts against the boss before fainting.
+    pub seconds: f64,
     pub score: f64,
     pub fast: &'static Move,
     pub charged: &'static Move,
@@ -144,12 +146,106 @@ pub fn best_counters(
                 None => continue,
             },
         };
-        let tdo = dps * me.hp() as f64 / boss_pressure(gd, boss, tier, &me, weather);
-        picks.push(Pick { id: o.id, species: s, cp: o.cp, dps, tdo, score: dps.powi(3) * tdo, fast, charged, assumed_moves, assumed_stats });
+        let seconds = me.hp() as f64 / boss_pressure(gd, boss, tier, &me, weather);
+        let tdo = dps * seconds;
+        picks.push(Pick { id: o.id, species: s, cp: o.cp, dps, tdo, seconds, score: dps.powi(3) * tdo, fast, charged, assumed_moves, assumed_stats });
     }
     picks.sort_by(|a, b| b.score.total_cmp(&a.score));
     picks.truncate(n);
     picks
+}
+
+/// Raid timer in seconds for a tier.
+pub fn time_limit(tier: RaidTier) -> f64 {
+    match tier {
+        RaidTier::One | RaidTier::Three => 180.0,
+        _ => 300.0,
+    }
+}
+
+/// Seconds lost each time the whole party has fainted and you rejoin with the next one.
+pub const REJOIN_SECONDS: f64 = 15.0;
+/// Seconds lost switching in the next Pokémon after one faints.
+pub const SWITCH_SECONDS: f64 = 1.0;
+
+/// What a sequence of parties is expected to do against one boss.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outlook {
+    pub boss_hp: u32,
+    pub time_limit: f64,
+    /// Per party: share of boss HP (1.0 = 100 %) one full run deals, and how long the run lasts.
+    pub runs: Vec<(f64, f64)>,
+    /// Party runs needed to take the boss down alone (parties used in order, then again after
+    /// healing). `None` if the parties deal no damage.
+    pub runs_to_win: Option<u32>,
+    /// Seconds that takes, rejoins included.
+    pub seconds_to_win: Option<f64>,
+    /// Share of boss HP dealt alone before the timer runs out.
+    pub solo_share: f64,
+    /// Party runs that fit in the timer (the last may be partial).
+    pub runs_in_time: f64,
+    /// Trainers like you needed (each with these parties): 1 = you can solo it.
+    pub trainers: u32,
+    /// Revives needed: every Pokémon that faints in a run that isn't your last per party.
+    pub revives: u32,
+}
+
+/// `parties`: each party's (damage before fainting, seconds alive) per Pokémon, in party order.
+pub fn outlook(tier: RaidTier, parties: &[Vec<(f64, f64)>]) -> Outlook {
+    let boss_hp = tier.hp();
+    let limit = time_limit(tier);
+    let runs: Vec<(f64, f64)> = parties
+        .iter()
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let dmg: f64 = p.iter().map(|x| x.0).sum();
+            let secs: f64 = p.iter().map(|x| x.1).sum::<f64>() + SWITCH_SECONDS * (p.len() - 1) as f64;
+            (dmg / boss_hp as f64, secs)
+        })
+        .collect();
+    let mut out = Outlook { boss_hp, time_limit: limit, runs: runs.clone(), runs_to_win: None, seconds_to_win: None, solo_share: 0.0, runs_in_time: 0.0, trainers: 0, revives: 0 };
+    if runs.iter().all(|r| r.0 <= 0.0) {
+        return out;
+    }
+    // Damage over time when cycling the parties in order, until the boss falls or 10 cycles.
+    let (mut t, mut share, mut n) = (0.0f64, 0.0f64, 0u32);
+    let mut in_time_done = false;
+    for i in 0..runs.len() * 50 {
+        let (s, secs) = runs[i % runs.len()];
+        let start = if i == 0 { 0.0 } else { t + REJOIN_SECONDS };
+        // Timer: the part of this run that fits.
+        if !in_time_done {
+            if start + secs <= limit {
+                out.solo_share = share + s;
+                out.runs_in_time = (i + 1) as f64;
+            } else {
+                let frac = ((limit - start) / secs).clamp(0.0, 1.0);
+                out.solo_share = share + s * frac;
+                out.runs_in_time = i as f64 + frac;
+                in_time_done = true;
+            }
+        }
+        // Ending early when the boss falls mid-run.
+        if share + s >= 1.0 {
+            let frac = (1.0 - share) / s;
+            out.runs_to_win = Some(n + 1);
+            out.seconds_to_win = Some(start + secs * frac);
+            break;
+        }
+        share += s;
+        t = start + secs;
+        n += 1;
+    }
+    if !in_time_done && out.runs_to_win.is_some() {
+        out.solo_share = out.solo_share.max(1.0);
+    }
+    out.trainers = if out.solo_share >= 1.0 { 1 } else { (1.0 / out.solo_share.max(1e-6)).ceil() as u32 };
+    // Revives: after each party's first run, re-using it means reviving its Pokémon.
+    if let Some(n) = out.runs_to_win {
+        let sizes: Vec<u32> = parties.iter().filter(|p| !p.is_empty()).map(|p| p.len() as u32).collect();
+        out.revives = (sizes.len() as u32..n).map(|i| sizes[i as usize % sizes.len()]).sum();
+    }
+    out
 }
 
 #[cfg(test)]
@@ -192,5 +288,27 @@ mod tests {
         assert_eq!(p[0].fast.name, "Karate Chop");
         assert_eq!(p[0].charged.name, "Close Combat");
         assert!(!p[0].assumed_moves && !p[0].assumed_stats);
+    }
+
+    #[test]
+    fn outlook_counts_runs_and_trainers() {
+        // Tier 5 (15000 HP, 300 s). One party: 6 × 1000 damage, 6 × 20 s.
+        let party = vec![(1000.0, 20.0); 6];
+        let o = outlook(RaidTier::Five, &[party.clone()]);
+        assert!((o.runs[0].0 - 0.4).abs() < 1e-9);
+        assert_eq!(o.runs_to_win, Some(3));
+        // Run = 125 s, rejoin 15 s: runs end at 125, 265; the third would end at 405 > 300.
+        assert!(o.runs_in_time > 2.0 && o.runs_in_time < 3.0);
+        assert!(o.solo_share > 0.8 && o.solo_share < 1.0, "{o:?}");
+        assert_eq!(o.trainers, 2);
+        assert_eq!(o.revives, 12);
+        // Two different parties: no revives until the third run.
+        let o2 = outlook(RaidTier::Five, &[party.clone(), party]);
+        assert_eq!(o2.revives, 6);
+        // An easy tier 1: done in the first run.
+        let o3 = outlook(RaidTier::One, &[vec![(1000.0, 20.0)]]);
+        assert_eq!(o3.runs_to_win, Some(1));
+        assert_eq!(o3.trainers, 1);
+        assert!(o3.seconds_to_win.unwrap() < 20.0);
     }
 }

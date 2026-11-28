@@ -53,7 +53,7 @@ fun RaidsScreen(modifier: Modifier) {
                 }
                 row?.let { Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { it.types.forEach { t -> TypePill(t) } } }
             }
-            item { RaidPlanner(b, row?.tags?.any { it == "legendary" || it == "mythical" } == true) }
+            item { RaidPlanner(b, row?.tags.orEmpty()) }
         }
         return
     }

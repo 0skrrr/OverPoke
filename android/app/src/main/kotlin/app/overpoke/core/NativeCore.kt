@@ -47,6 +47,14 @@ object NativeCore {
     /** Suggested team for "great" / "ultra" / "master" from the user's Pokémon (same JSON as raidCounters). */
     @JvmStatic external fun leagueTeam(league: String, owned: String, n: Int, ready: Boolean): String
     @JvmStatic external fun raidCounters(bossId: String, tier: Int, weather: String, owned: String, n: Int): String
+    /** Expected raid result for parties used in order: `[[{tdo, seconds}…]…]` → JSON object. */
+    @JvmStatic external fun raidOutlook(tier: Int, parties: String): String
+    /** 1-v-1 ratings of my Pokémon against each opponent species (planning only): JSON array. */
+    /** Battle screen (my active name/CP, bench CPs, opponent species/CP): JSON or "null". */
+    @JvmStatic external fun battleScreen(ocr: String): String
+    /** My battling Pokémon rated 1-v-1 against the opponent on screen: JSON or "null". */
+    @JvmStatic external fun liveMatchup(mine: String, theirName: String, theirCp: Int, rocket: Boolean, shields: Int): String
+    @JvmStatic external fun matchups(league: String, mine: String, enemies: String, shields: Int): String
     /** Tracker facts (counters, friends, gifts, items, eggs, stats) for a classified screen: JSON array. */
     @JvmStatic external fun scanFacts(label: String, ocr: String): String
 

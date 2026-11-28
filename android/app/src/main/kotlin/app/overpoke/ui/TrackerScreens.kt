@@ -258,6 +258,18 @@ fun CaptureScreen(modifier: Modifier) {
             log.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
 
+        Section("Battles") {
+            var live by remember { mutableStateOf(Prefs.battleOverlay(ctx)) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Live matchups in the bubble during battles: your 3 ranked against the current opponent", Modifier.weight(1f))
+                Switch(live, { live = it; Prefs.setBattleOverlay(ctx, it) })
+            }
+            Text(
+                "Live battle help isn't named in Pokémon GO's rules, but it is the riskiest kind of help OverPoke gives. Turn it off to keep to planning before battles only.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+
         Section("Nicknames") {
             var copy by remember { mutableStateOf(Prefs.copyNames(ctx)) }
             Row(verticalAlignment = Alignment.CenterVertically) {

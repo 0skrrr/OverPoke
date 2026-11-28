@@ -12,6 +12,10 @@ object Prefs {
     fun audit(ctx: Context) = sp(ctx).getBoolean("audit", false)
     fun setAudit(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("audit", on).apply()
 
+    /** Live matchup ranking in the bubble during battles (the user's choice; see docs/tos-compliance.md). */
+    fun battleOverlay(ctx: Context) = sp(ctx).getBoolean("battle_overlay", true)
+    fun setBattleOverlay(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("battle_overlay", on).apply()
+
     /** Copy suggested OverPoke nicknames to the clipboard when a Pokémon's IVs are exact. */
     fun copyNames(ctx: Context) = sp(ctx).getBoolean("copy_names", true)
     fun setCopyNames(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("copy_names", on).apply()
