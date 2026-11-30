@@ -324,6 +324,32 @@ pub extern "system" fn Java_app_overpoke_core_NativeCore_raidCounters(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_gymScreen(mut env: JNIEnv, _c: JClass, ocr: JString) -> jstring {
+    let ocr = arg(&mut env, &ocr);
+    ret(&env, query::gym_screen(&ocr))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_gymCounters(
+    mut env: JNIEnv,
+    _c: JClass,
+    name: JString,
+    cp: jint,
+    weather: JString,
+    owned: JString,
+    n: jint,
+) -> jstring {
+    let (name, weather, owned) = (arg(&mut env, &name), arg(&mut env, &weather), arg(&mut env, &owned));
+    ret(&env, query::gym_counters(&name, cp.max(0) as u32, &weather, &owned, n.clamp(1, 30) as usize))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_raidBoss(mut env: JNIEnv, _c: JClass, ocr: JString) -> jstring {
+    let ocr = arg(&mut env, &ocr);
+    ret(&env, query::raid_boss(&ocr))
+}
+
+#[no_mangle]
 pub extern "system" fn Java_app_overpoke_core_NativeCore_raidOutlook(mut env: JNIEnv, _c: JClass, tier: jint, parties: JString) -> jstring {
     let parties = arg(&mut env, &parties);
     ret(&env, query::raid_outlook(tier, &parties))

@@ -93,9 +93,37 @@ fn cycle_dps(gd: &GameData, f: &Move, c: &Move, me: &Combatant, boss_def: f64, b
     damage::pve_cycle_dps(f, c, fd, cd)
 }
 
-/// Boss damage per second on `me` (average over its fast moves, ×1.5 for charged moves).
-fn boss_pressure(gd: &'static GameData, boss: &'static Species, tier: RaidTier, me: &Combatant, weather: &[u8]) -> f64 {
-    let atk = (boss.base.atk + 15) as f64 * tier.cpm();
+/// The Pokémon being attacked: a raid boss or a gym defender.
+#[derive(Clone, Copy, Debug)]
+pub struct Foe {
+    pub species: &'static Species,
+    /// Effective attack and defense stats ((base + IV) × CPM).
+    pub atk: f64,
+    pub def: f64,
+    /// Its HP: what "share" in results is measured against.
+    pub hp: u32,
+}
+
+impl Foe {
+    /// A raid boss of `tier` (15/15/15, the tier's CPM).
+    pub fn raid(boss: &'static Species, tier: RaidTier) -> Self {
+        Foe { species: boss, atk: (boss.base.atk + 15) as f64 * tier.cpm(), def: tier.boss_defense(boss), hp: tier.hp() }
+    }
+
+    /// A gym defender showing `cp`. Its IVs are hidden: assume 10/10/10 and the highest level
+    /// that doesn't exceed the CP (a defender losing motivation shows a lower CP; this follows it).
+    pub fn defender(s: &'static Species, cp: u32) -> Self {
+        let iv = Ivs { atk: 10, def: 10, sta: 10 };
+        let idx = level_for_cp(s, iv, cp);
+        let m = ivcalc::cpm(idx);
+        Foe { species: s, atk: (s.base.atk + 10) as f64 * m, def: (s.base.def + 10) as f64 * m, hp: ivcalc::hp(s.base, iv, idx) }
+    }
+}
+
+/// Foe damage per second on `me` (average over its fast moves, ×1.5 for charged moves).
+fn boss_pressure(gd: &'static GameData, foe: &Foe, me: &Combatant, weather: &[u8]) -> f64 {
+    let boss = foe.species;
+    let atk = foe.atk;
     let def = me.defense(gd);
     let mut sum = 0.0;
     let mut n = 0.0;
@@ -118,7 +146,13 @@ pub fn best_counters(
     weather: &[u8],
     n: usize,
 ) -> Vec<Pick> {
-    let boss_def = tier.boss_defense(boss);
+    best_counters_vs(gd, Foe::raid(boss, tier), mine, weather, n)
+}
+
+/// Best attackers from `mine` against any foe (raid boss or gym defender), same model.
+pub fn best_counters_vs(gd: &'static GameData, foe: Foe, mine: &[Owned], weather: &[u8], n: usize) -> Vec<Pick> {
+    let boss = foe.species;
+    let boss_def = foe.def;
     let mut picks: Vec<Pick> = Vec::new();
     for o in mine {
         let Some(s) = gd.species(&o.species_id) else { continue };
@@ -146,7 +180,7 @@ pub fn best_counters(
                 None => continue,
             },
         };
-        let seconds = me.hp() as f64 / boss_pressure(gd, boss, tier, &me, weather);
+        let seconds = me.hp() as f64 / boss_pressure(gd, &foe, &me, weather);
         let tdo = dps * seconds;
         picks.push(Pick { id: o.id, species: s, cp: o.cp, dps, tdo, seconds, score: dps.powi(3) * tdo, fast, charged, assumed_moves, assumed_stats });
     }

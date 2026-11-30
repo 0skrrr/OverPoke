@@ -70,6 +70,13 @@ class CaptureService : Service() {
     /** When a Rocket intro (VS screen, leader) was last seen: the battle after it is against shadows. */
     private var lastRocketIntro = 0L
     private val battle by lazy { BattleLive(this) }
+    /** Gym battles and raid lobbies: counters from storage (raid damage model). */
+    private val gym by lazy { GymLive(this) }
+    private var lastGymScan = 0L
+    /** When the classifier last saw a gym: unknown frames soon after may be a raid or gym lobby. */
+    private var lastGymLabel = 0L
+    /** When it last saw the map: a gym or raid is opened from there. */
+    private var lastMapLabel = 0L
     private var lastBattleScan = 0L
     /**
      * When the text of a battle screen was last read. Battle frames often look like an encounter
@@ -184,6 +191,16 @@ class CaptureService : Service() {
 
             val label = res.labelName
             if (label in ROCKET_LABELS) lastRocketSeen = now
+            // Gym battles and raid lobbies, recognised by their text (the classifier calls gym
+            // battle frames encounters, catch screens, Rocket battles, even the map).
+            if (res.known && label == "gym") lastGymLabel = now
+            if (res.known && label == "map") lastMapLabel = now
+            val gymOn = Prefs.battleOverlay(this)
+            if (gymOn && now - lastGymScan > GYM_SCAN_MS && (gym.active(now) || mayBeGymOrRaid(res, label, now))) {
+                lastGymScan = now
+                scanGym(it, now)
+            }
+            val gymActive = gymOn && gym.active(now)
             if (res.known && label in BATTLE_START_LABELS) {
                 battle.reset()
                 lastBattleStart = now
@@ -196,14 +213,14 @@ class CaptureService : Service() {
             // One exit-looking frame is not enough: a charged-attack flash can look like the map.
             exitFrames = if (res.known && label in BATTLE_EXIT_LABELS) exitFrames + 1 else 0
             val battleSticky = now - lastBattleText < BATTLE_STICKY_MS && exitFrames < 2
-            val inBattle = Prefs.battleOverlay(this) && res.known &&
+            val inBattle = Prefs.battleOverlay(this) && res.known && !gymActive &&
                 (label in BATTLE_LABELS || battleSticky || (label in BATTLE_LOOKALIKES && battleLikely))
             if (inBattle && now - lastBattleScan > BATTLE_SCAN_MS) {
                 lastBattleScan = now
                 scanBattle(it, now, label)
             }
             // Window changes must happen on the main thread (doing it here crashed mid-battle).
-            if (res.known && !inBattle && bubbleInBattle) main.post { placeBubble(false) }
+            if (res.known && !inBattle && !gymActive && bubbleInBattle) main.post { placeBubble(false) }
             // Forget the current Pokémon only when really leaving its page (a mislabelled frame of
             // the same page, e.g. "egg_detail", must not wipe it), or after 5 minutes.
             if (res.known && TransferWatch.waiting()) {
@@ -214,7 +231,7 @@ class CaptureService : Service() {
             current?.let { if (SystemClock.uptimeMillis() - it.at > 5 * 60_000) current = null }
             // Screens worth reading: scan once each time one settles (new Pokémon, swipe,
             // scroll, power-up…), never per frame.
-            if (label in SCAN_LABELS && !inBattle) {
+            if (label in SCAN_LABELS && !inBattle && !gymActive) {
                 if (label != lastLabel || res.changed) {
                     if (scanPendingSince == 0L) scanPendingSince = now
                 }
@@ -238,7 +255,7 @@ class CaptureService : Service() {
 
             if (label != lastLabel) {
                 lastLabel = label
-                if (label !in SCAN_LABELS && !inBattle) main.post { bubble?.text = "● $label" }
+                if (label !in SCAN_LABELS && !inBattle && !gymActive) main.post { bubble?.text = "● $label" }
             }
         }
     }
@@ -503,6 +520,42 @@ class CaptureService : Service() {
         if (notBattle != null && label == ENCOUNTER && now - lastBattleText >= BATTLE_TEXT_MS) scanEncounter(image, now, notBattle)
     }
 
+    /**
+     * Frames worth reading for a gym or raid lobby when none is going on yet: the screens around
+     * a gym (its lobby is often taken for the weather screen or the party picker), and screens
+     * the classifier doesn't know shortly after a gym or the map (never other apps' screens).
+     */
+    private fun mayBeGymOrRaid(res: FrameResult, label: String?, now: Long): Boolean =
+        if (res.known) label in GYM_PROBE_LABELS
+        else now - lastGymLabel < GYM_HINT_MS || now - lastMapLabel < MAP_HINT_MS
+
+    private var lastGymLog: String? = null
+
+    private fun scanGym(image: android.media.Image, now: Long) {
+        val bmp = toBitmap(image)
+        val text = try {
+            gym.onFrame(ocr.read(bmp), now)
+        } catch (e: Exception) {
+            android.util.Log.w("OverPoke", "gym scan failed", e)
+            null
+        } finally {
+            bmp.recycle()
+        }
+        text ?: return
+        if (text != lastGymLog) {
+            lastGymLog = text
+            ActivityLog.add("gym · " + text.replace("\n", " · "))
+        }
+        // Window changes must happen on the main thread.
+        main.post { placeBubble(true); bubble?.text = text }
+        gym.newCounters?.let { c ->
+            gym.newCounters = null
+            val ok = copyToClipboard(c.search)
+            notifyCopy("${c.title}: ${c.names.joinToString(", ")}", "Tap to copy the search: ${c.search}", c.search)
+            ActivityLog.add("${c.title}: ${c.names.joinToString(", ")} · ${if (ok) "✂ copied" else "tap notification to copy"} ${c.search}")
+        }
+    }
+
     private var lastBattleLog: String? = null
 
     private fun showBattle(text: String?) {
@@ -703,6 +756,13 @@ class CaptureService : Service() {
         /** Screens just before a battle: the next battle is a new team. */
         private val BATTLE_START_LABELS = setOf("party_select", "rocket_vs", "rocket_leader")
         private const val BATTLE_SCAN_MS = 1500L
+        /** Gym / raid screens are read at most this often. */
+        private const val GYM_SCAN_MS = 1500L
+        /** Known screens that may be a gym lobby, VS, "NEXT UP", the result or a raid screen. */
+        private val GYM_PROBE_LABELS = setOf("gym", "party_pick", "party_select", "weather", "ar_camera", "dialog")
+        /** Unknown screens this soon after a gym are read too (raid screens have no label yet). */
+        private const val GYM_HINT_MS = 60_000L
+        private const val MAP_HINT_MS = 15_000L
         /** Screens a battle frame is often mistaken for (same arena background). */
         private val BATTLE_LOOKALIKES = setOf("encounter", "catch_throw", "buddy", "ar_camera")
         /** Battle text this recent keeps look-alike frames in battle mode (the text can be hidden

@@ -49,6 +49,12 @@ object NativeCore {
     @JvmStatic external fun raidCounters(bossId: String, tier: Int, weather: String, owned: String, n: Int): String
     /** Expected raid result for parties used in order: `[[{tdo, seconds}…]…]` → JSON object. */
     @JvmStatic external fun raidOutlook(tier: Int, parties: String): String
+    /** Gym battle screen (lobby / VS / next up / battle / won) read from OCR: JSON with "kind", or "null". */
+    @JvmStatic external fun gymScreen(ocr: String): String
+    /** Best attackers vs a gym defender (raid damage model, no shields): {enemy, enemyName, picks} or "null". */
+    @JvmStatic external fun gymCounters(name: String, cp: Int, weather: String, owned: String, n: Int): String
+    /** Raid boss on a raid screen / lobby: {speciesId, speciesName, cp, tier, tierFromCp} or "null". */
+    @JvmStatic external fun raidBoss(ocr: String): String
     /** 1-v-1 ratings of my Pokémon against each opponent species (planning only): JSON array. */
     /** Battle screen (my active name/CP, bench CPs, opponent species/CP): JSON or "null". */
     @JvmStatic external fun battleScreen(ocr: String): String

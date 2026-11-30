@@ -463,23 +463,17 @@ pub fn league_team(league: &str, owned: &str, n: usize, ready: bool) -> String {
     .to_string()
 }
 
-pub fn raid_counters(boss_id: &str, tier: i32, weather_types: &str, owned: &str, n: usize) -> String {
-    use overpoke_core::damage::RaidTier;
-    use overpoke_core::raid::{self, Owned};
-    let Some(g) = gd() else { return "[]".into() };
-    let Some(boss) = g.species(boss_id) else { return "[]".into() };
-    let tier: RaidTier = raid_tier(tier);
-    let weather: Vec<u8> = weather_types.split(',').filter_map(types::by_name).collect();
+/// `owned` JSON (see `raid_counters`) as the raid model's input.
+fn owned_list(owned: &str) -> Vec<overpoke_core::raid::Owned> {
     let list: Vec<Value> = serde_json::from_str(owned).unwrap_or_default();
-    let mine: Vec<Owned> = list
-        .iter()
+    list.iter()
         .filter_map(|o| {
             let iv = o["iv"].as_array().filter(|a| a.len() == 3).map(|a| Ivs {
                 atk: a[0].as_u64().unwrap_or(0) as u8,
                 def: a[1].as_u64().unwrap_or(0) as u8,
                 sta: a[2].as_u64().unwrap_or(0) as u8,
             });
-            Some(Owned {
+            Some(overpoke_core::raid::Owned {
                 id: o["id"].as_i64()?,
                 species_id: o["species"].as_str()?.to_string(),
                 cp: o["cp"].as_u64()? as u32,
@@ -490,15 +484,18 @@ pub fn raid_counters(boss_id: &str, tier: i32, weather_types: &str, owned: &str,
                 shadow: o["shadow"].as_bool().unwrap_or(false),
             })
         })
-        .collect();
-    let picks = raid::best_counters(g, boss, tier, &mine, &weather, n);
+        .collect()
+}
+
+/// Picks as JSON; "share" is the part of the foe's HP each one deals before fainting.
+fn picks_json(picks: &[overpoke_core::raid::Pick], foe_hp: u32) -> Value {
     Value::Array(
         picks
             .iter()
             .map(|p| {
                 json!({
                     "id": p.id, "speciesId": p.species.id, "speciesName": p.species.name, "cp": p.cp,
-                    "dps": p.dps, "tdo": p.tdo, "seconds": p.seconds, "share": p.tdo / tier.hp() as f64,
+                    "dps": p.dps, "tdo": p.tdo, "seconds": p.seconds, "share": p.tdo / foe_hp.max(1) as f64,
                     "fast": p.fast.name, "charged": p.charged.name,
                     "fastType": types::name(p.fast.typ), "chargedType": types::name(p.charged.typ),
                     "assumedMoves": p.assumed_moves, "assumedStats": p.assumed_stats,
@@ -506,7 +503,58 @@ pub fn raid_counters(boss_id: &str, tier: i32, weather_types: &str, owned: &str,
             })
             .collect(),
     )
-    .to_string()
+}
+
+pub fn raid_counters(boss_id: &str, tier: i32, weather_types: &str, owned: &str, n: usize) -> String {
+    let Some(g) = gd() else { return "[]".into() };
+    let Some(boss) = g.species(boss_id) else { return "[]".into() };
+    let tier = raid_tier(tier);
+    let weather: Vec<u8> = weather_types.split(',').filter_map(types::by_name).collect();
+    let picks = overpoke_core::raid::best_counters(g, boss, tier, &owned_list(owned), &weather, n);
+    picks_json(&picks, tier.hp()).to_string()
+}
+
+/// A gym screen read from OCR: `{"kind": "lobby", "defenders": [cp…]}`,
+/// `{"kind": "defender", "name", "cp"}` (VS / NEXT UP), `{"kind": "battle", "name", "cp",
+/// "myName", "myCp", "timer"}`, `{"kind": "won"}`, or "null".
+pub fn gym_screen(ocr: &str) -> String {
+    use overpoke_core::gym::{self, GymScreen};
+    match gym::read(&overpoke_core::detail::parse_lines(ocr)) {
+        None => "null".into(),
+        Some(GymScreen::Lobby { defenders }) => json!({ "kind": "lobby", "defenders": defenders }).to_string(),
+        Some(GymScreen::Defender { name, cp }) => json!({ "kind": "defender", "name": name, "cp": cp }).to_string(),
+        Some(GymScreen::Battle { my_name, my_cp, timer, name, cp }) => {
+            json!({ "kind": "battle", "name": name, "cp": cp, "myName": my_name, "myCp": my_cp, "timer": timer }).to_string()
+        }
+        Some(GymScreen::Won) => json!({ "kind": "won" }).to_string(),
+    }
+}
+
+/// Best attackers from `owned` against a gym defender shown as `name` with `cp` (raid damage
+/// model: gyms have no shields). `{"enemy": id, "enemyName", "picks": [same as raid_counters]}`
+/// or "null" when the species isn't recognised.
+pub fn gym_counters(name: &str, cp: u32, weather_types: &str, owned: &str, n: usize) -> String {
+    use overpoke_core::raid::{best_counters_vs, Foe};
+    let Some(g) = gd() else { return "null".into() };
+    let Some(s) = overpoke_core::battle::opponent_species(g, name, false) else { return "null".into() };
+    let foe = Foe::defender(s, cp);
+    let weather: Vec<u8> = weather_types.split(',').filter_map(types::by_name).collect();
+    let picks = best_counters_vs(g, foe, &owned_list(owned), &weather, n);
+    json!({ "enemy": s.id, "enemyName": s.name, "picks": picks_json(&picks, foe.hp) }).to_string()
+}
+
+/// The raid boss on a raid screen or lobby: `{"speciesId", "speciesName", "cp", "tier",
+/// "tierFromCp"}` (tier as `raid_counters` takes it) or "null".
+pub fn raid_boss(ocr: &str) -> String {
+    let Some(g) = gd() else { return "null".into() };
+    match overpoke_core::raid_screen::read(g, &overpoke_core::detail::parse_lines(ocr)) {
+        None => "null".into(),
+        Some(b) => json!({
+            "speciesId": b.species.id, "speciesName": b.species.name, "cp": b.cp,
+            "tier": overpoke_core::raid_screen::tier_number(b.tier), "tierFromCp": b.tier_from_cp,
+        })
+        .to_string(),
+    }
 }
 
 fn raid_tier(tier: i32) -> overpoke_core::damage::RaidTier {
@@ -768,6 +816,21 @@ mod battle_tests {
         let b: Value = serde_json::from_str(&battle_screen("0.0354 0.0696 0.3955 0.0828\tPP015DFB587 CP 2553\n0.6013 0.0697 0.7203 0.0829\tCP 2909\n0.8164 0.0701 0.9586 0.0836\tPhantump\n")).unwrap();
         assert_eq!(b["theirName"], "Phantump");
         assert_eq!(b["myCp"], 2553);
+    }
+
+    #[test]
+    fn gym_and_raid_json() {
+        let v: Value = serde_json::from_str(&gym_screen("0.0322 0.0625 0.2572 0.0785\tHHON6FFFP\n0.0287 0.0809 0.2093 0.1023\tCP 1686\n0.4437 0.0654 0.5531 0.0974\t98\n0.8102 0.0638 0.9647 0.0787\tDhelmise\n0.8197 0.0796 0.9680 0.1006\tCP 329\n")).unwrap();
+        assert_eq!((v["kind"].as_str(), v["name"].as_str(), v["cp"].as_u64(), v["timer"].as_u64()), (Some("battle"), Some("Dhelmise"), Some(329), Some(98)));
+        let mine = r#"[{"id":1,"species":"charizard","cp":2553,"iv":null,"shadow":false,"fast":null,"charged":[]},
+                       {"id":2,"species":"blastoise","cp":2200,"iv":null,"shadow":false,"fast":null,"charged":[]}]"#;
+        let c: Value = serde_json::from_str(&gym_counters("DHELMISE", 329, "", mine, 6)).unwrap();
+        assert_eq!(c["enemy"], "dhelmise");
+        assert_eq!(c["picks"][0]["speciesName"], "Charizard"); // fire beats grass/ghost
+        assert!(c["picks"][0]["share"].as_f64().unwrap() > 1.0); // a CP 329 defender falls fast
+        let r: Value = serde_json::from_str(&raid_boss("0.31 0.06 0.69 0.10\tCP 54148\n0.35 0.10 0.65 0.13\tMewtwo\n")).unwrap();
+        assert_eq!((r["speciesId"].as_str(), r["tier"].as_i64()), (Some("mewtwo"), Some(5)));
+        assert_eq!(raid_boss("0.35 0.10 0.65 0.13\tMewtwo\n"), "null");
     }
 
     #[test]
