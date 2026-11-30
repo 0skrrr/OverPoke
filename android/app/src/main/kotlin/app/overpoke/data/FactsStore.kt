@@ -533,6 +533,8 @@ object FactsStore {
         val league = f.optStringOrNull("league")
         val members = f.getJSONArray("members")
         if (members.length() != 3) return
+        // A party made in OverPoke with the same name: the user's own, never overwritten.
+        if (db.rawQuery("SELECT 1 FROM battle_party WHERE name = ? AND custom = 1", arrayOf(name)).use { it.moveToFirst() }) return
         db.rawQuery("SELECT 1 FROM battle_party WHERE name = ?", arrayOf(name)).use { it.moveToFirst() }.let { known ->
             if (known) db.update("battle_party", ContentValues().apply { put("last_seen", now); league?.let { put("league", it) } }, "name = ?", arrayOf(name))
             else db.insert("battle_party", null, ContentValues().apply { put("name", name); put("league", league); put("first_seen", now); put("last_seen", now) })

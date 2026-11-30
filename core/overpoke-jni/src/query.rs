@@ -601,7 +601,10 @@ pub fn live_matchup(mine: &str, their_name: &str, their_cp: u32, rocket: bool, s
     use overpoke_core::matchup;
     let Some(g) = gd() else { return "null".into() };
     let Some(s) = overpoke_core::battle::opponent_species(g, their_name, rocket) else { return "null".into() };
-    let Some(them) = matchup::opponent_at_cp(g, s, their_cp) else { return "null".into() };
+    let them = matchup::opponent_movesets(g, s, their_cp);
+    if them.is_empty() {
+        return "null".into();
+    }
     let list: Vec<Value> = serde_json::from_str(mine).unwrap_or_default();
     let mut rows: Vec<Value> = list
         .iter()
@@ -614,15 +617,21 @@ pub fn live_matchup(mine: &str, their_name: &str, their_cp: u32, rocket: bool, s
             });
             let charged: Vec<String> = o["charged"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
             let f = matchup::mine(g, sp, o["cp"].as_u64()? as u32, iv, o["shadow"].as_bool().unwrap_or(false), o["fast"].as_str(), &charged)?;
-            let r = matchup::simulate(g, &f, &them, shields);
+            let (worst, best) = matchup::simulate_range(g, &f, &them, shields)?;
+            // "win": wins whatever moves they have; "lose": loses whatever they have; else it depends.
+            let verdict = if worst.rating > 500 { "win" } else if best.rating < 500 { "lose" } else { "depends" };
             Some(json!({
-                "id": o["id"], "speciesName": sp.name, "cp": o["cp"], "rating": r.rating, "win": r.rating > 500,
-                "myHpLeft": r.my_hp_left, "theirHpLeft": r.their_hp_left,
+                "id": o["id"], "speciesName": sp.name, "cp": o["cp"], "rating": worst.rating, "bestRating": best.rating,
+                "verdict": verdict, "win": worst.rating > 500,
+                "myHpLeft": worst.my_hp_left, "theirHpLeft": worst.their_hp_left,
+                "bestMyHpLeft": best.my_hp_left, "bestTheirHpLeft": best.their_hp_left,
+                "assumedMoves": f.assumed_moves,
             }))
         })
         .collect();
-    rows.sort_by(|a, b| b["rating"].as_u64().cmp(&a["rating"].as_u64()));
-    json!({ "enemy": s.id, "enemyName": s.name, "mine": rows }).to_string()
+    // Safest first: the best worst case, then the best best case.
+    rows.sort_by(|a, b| (b["rating"].as_u64(), b["bestRating"].as_u64()).cmp(&(a["rating"].as_u64(), a["bestRating"].as_u64())));
+    json!({ "enemy": s.id, "enemyName": s.name, "movesets": them.len(), "mine": rows }).to_string()
 }
 
 /// Scrolled detail page checked against the remembered species: JSON or "null".

@@ -42,6 +42,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
         if (oldVersion < 13) exec(db, MIGRATION_13)
         if (oldVersion < 14) exec(db, MIGRATION_14)
         if (oldVersion < 15) exec(db, MIGRATION_15)
+        if (oldVersion < 16) exec(db, MIGRATION_16)
     }
 
     private fun exec(db: SQLiteDatabase, sql: String) =
@@ -74,7 +75,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
     }
 
     companion object {
-        private const val VERSION = 15
+        private const val VERSION = 16
 
         /** v2: detail-page scans — fingerprint (weight/height) and IV ambiguity. */
         private val MIGRATION_2 = """
@@ -236,6 +237,16 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "overpoke.db"
                 PRIMARY KEY (party, slot)
             );
             CREATE TABLE IF NOT EXISTS unknown_card (cp INTEGER PRIMARY KEY, name TEXT NOT NULL, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, scans INTEGER NOT NULL)
+        """.trimIndent()
+
+        /**
+         * Parties made in OverPoke (not read from the game): the game scan never touches them.
+         * A note per party, and a pin to keep favourites on top.
+         */
+        private val MIGRATION_16 = """
+            ALTER TABLE battle_party ADD COLUMN custom INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE battle_party ADD COLUMN note TEXT;
+            ALTER TABLE battle_party ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0
         """.trimIndent()
 
         @Volatile private var instance: Db? = null

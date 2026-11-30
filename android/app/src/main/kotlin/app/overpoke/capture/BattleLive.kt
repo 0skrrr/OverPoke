@@ -18,13 +18,25 @@ class BattleLive(private val ctx: Context) {
     private var lastSeen = 0L
     private var lastKey: String? = null
     private var lastText: String? = null
+    /** Rocket opponent the storage counters were last worked out for ("name|cp"). */
+    private var countersFor: String? = null
+
+    /** Best three from storage against a Rocket opponent: (bubble line, in-game search). */
+    data class Counters(val enemy: String, val names: List<String>, val search: String)
+
+    /** Set when a new Rocket opponent was identified; the service takes it (notification + copy). */
+    var newCounters: Counters? = null
 
     /** A new battle is starting (party picker or Rocket intro seen). */
     fun reset() {
         team.clear()
         lastKey = null
         lastText = null
+        countersFor = null
     }
+
+    /** Whether [text] is a readable battle screen (both sides' names and CPs in the top bar). */
+    fun isBattle(text: String): Boolean = NativeCore.battleScreen(text) != "null"
 
     /**
      * Read one battle frame's text. Returns the bubble text, or null when the frame isn't a
@@ -41,21 +53,36 @@ class BattleLive(private val ctx: Context) {
         val bench = b.getJSONArray("bench")
         for (i in 0 until bench.length()) bench.getInt(i).let { cp -> if (cp !in team && team.size < 3) team[cp] = resolve(cp, null, null) }
         val ids = team.values.filterNotNull().distinct()
-        if (ids.isEmpty()) return null
         val theirName = b.getString("theirName")
         val theirCp = b.getInt("theirCp")
+        // A Rocket Pokémon identified: rank the whole storage (not just the three in battle) so
+        // the next battle against this grunt can use the best counters.
+        if (rocket && countersFor != "$theirName|$theirCp") {
+            countersFor = "$theirName|$theirCp"
+            storageCounters(theirName, theirCp)?.let { newCounters = it }
+        }
+        // None of my team matched a saved Pokémon (not scanned yet, or two with the same CP):
+        // say so instead of staying silent, so it's clear the overlay is running.
+        if (ids.isEmpty()) return "vs $theirName CP $theirCp\n(your team isn't in OverPoke yet —\nopen each one's page once)"
         val key = "$ids|$theirName|$theirCp|$myCp"
         if (key == lastKey) return lastText
         val mine = ownedJson(ids)
-        val r = NativeCore.liveMatchup(mine.toString(), theirName, theirCp, rocket, SHIELDS).takeIf { it != "null" }?.let(::JSONObject) ?: return null
+        val r = NativeCore.liveMatchup(mine.toString(), theirName, theirCp, rocket, SHIELDS).takeIf { it != "null" }?.let(::JSONObject)
+            ?: return "vs $theirName CP $theirCp\n(species not recognised)"
         val activeId = myCp?.let { team[it] }
         val rows = r.getJSONArray("mine")
         val text = buildString {
-            append("vs ${r.getString("enemyName")} CP $theirCp")
+            append("vs ${r.getString("enemyName")} CP $theirCp · $SHIELDS shields")
             for (i in 0 until rows.length()) {
                 val m = rows.getJSONObject(i)
                 val active = m.optLong("id") == activeId
-                val verdict = if (m.getBoolean("win")) "✓ ${(m.getDouble("myHpLeft") * 100).toInt()}% left" else "✗ them ${(m.getDouble("theirHpLeft") * 100).toInt()}%"
+                fun pct(k: String) = (m.getDouble(k) * 100).toInt()
+                // Their moves are hidden: the verdict has to hold for every moveset they may have.
+                val verdict = when (m.getString("verdict")) {
+                    "win" -> "✓ wins (${pct("myHpLeft")}%+ left)"
+                    "lose" -> "✗ loses (them ${pct("bestTheirHpLeft")}%+)"
+                    else -> "~ depends on their moves"
+                }
                 append("\n${if (active) "▶" else "${i + 1}."} ${m.getString("speciesName")}  $verdict")
             }
             if (team.size < 3) append("\n(${team.size}/3 of your team seen)")
@@ -63,6 +90,21 @@ class BattleLive(private val ctx: Context) {
         lastKey = key
         lastText = text
         return text
+    }
+
+    /** My strongest stored Pokémon ranked against [theirName]; the top three as a CP search. */
+    private fun storageCounters(theirName: String, theirCp: Int): Counters? {
+        val ids = Db.get(ctx).readableDatabase.rawQuery(
+            "SELECT id FROM pokemon WHERE gone_at IS NULL AND species_id != '?' ORDER BY cp DESC LIMIT $POOL", null,
+        ).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
+        if (ids.isEmpty()) return null
+        val r = NativeCore.liveMatchup(ownedJson(ids).toString(), theirName, theirCp, true, SHIELDS).takeIf { it != "null" }?.let(::JSONObject) ?: return null
+        val rows = r.getJSONArray("mine")
+        val top = (0 until minOf(3, rows.length())).map { rows.getJSONObject(it) }
+        if (top.isEmpty()) return null
+        // Exact CPs joined with "," (OR in the game's search) pick out these very Pokémon.
+        val search = top.map { "cp${it.getInt("cp")}" }.distinct().joinToString(",")
+        return Counters(r.getString("enemyName"), top.map { "${it.getString("speciesName")} ${it.getInt("cp")}" }, search)
     }
 
     /** The saved Pokémon in this battle: by its OverPoke name if readable, else its exact CP. */
@@ -104,6 +146,9 @@ class BattleLive(private val ctx: Context) {
     companion object {
         /** A battle screen unseen this long means the battle is over. */
         private const val STALE_MS = 90_000L
-        private const val SHIELDS = 1
+        /** Trainer battles and Team GO Rocket battles both start with 2 shields each. */
+        private const val SHIELDS = 2
+        /** Strongest stored Pokémon considered for Rocket counters. */
+        private const val POOL = 120
     }
 }

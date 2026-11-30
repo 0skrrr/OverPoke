@@ -137,6 +137,31 @@ pub fn opponent_at_cp(gd: &'static GameData, s: &'static Species, cp: u32) -> Op
     Some(Fighter { species: s, c, fast: f, charged: ch, assumed_moves: true })
 }
 
+/**
+ * The opponent at this CP with every moveset it can legally have (elite moves left out): its
+ * moves are hidden until it uses them, so a live verdict has to hold across all of them.
+ */
+pub fn opponent_movesets(gd: &'static GameData, s: &'static Species, cp: u32) -> Vec<Fighter> {
+    let iv = Ivs { atk: 15, def: 15, sta: 15 };
+    let c = Combatant::from_species(s, iv, level_for_cp(s, iv, cp));
+    let ok = |i: &&u16| !s.elite.contains(i);
+    let mut out = Vec::new();
+    for f in s.fast.iter().filter(ok).map(|i| gd.move_at(*i)) {
+        for ch in s.charged.iter().filter(ok).map(|i| gd.move_at(*i)) {
+            out.push(Fighter { species: s, c, fast: f, charged: ch, assumed_moves: true });
+        }
+    }
+    out
+}
+
+/// My Pokémon against every moveset the opponent may have: (its worst case, its best case).
+pub fn simulate_range(gd: &GameData, me: &Fighter, them: &[Fighter], shields: u8) -> Option<(Outcome, Outcome)> {
+    let all: Vec<Outcome> = them.iter().map(|t| simulate(gd, me, t, shields)).collect();
+    let worst = *all.iter().min_by_key(|o| o.rating)?;
+    let best = *all.iter().max_by_key(|o| o.rating)?;
+    Some((worst, best))
+}
+
 struct State {
     hp: f64,
     max: f64,
@@ -248,6 +273,20 @@ mod tests {
         let r2 = simulate(g, &m, &o, 2);
         assert!((300..=700).contains(&r0.rating), "{r0:?}");
         assert!(r2.seconds >= r0.seconds);
+    }
+
+    #[test]
+    fn live_range_covers_every_moveset() {
+        let g = embedded().unwrap();
+        // Mightyena (Sucker Punch / Play Rough) vs a CP 1497 Minior, from a real battle it lost:
+        // it beats a Rollout Minior, but a Take Down one takes it down with it.
+        let me = mine(g, sp("mightyena"), 1257, Some(Ivs { atk: 15, def: 13, sta: 15 }), false, Some("Sucker Punch"), &["Play Rough".to_string()]).unwrap();
+        let minior = crate::battle::opponent_species(g, "Minior", false).unwrap();
+        let them = opponent_movesets(g, minior, 1497);
+        assert!(them.len() > 1);
+        let (worst, best) = simulate_range(g, &me, &them, 2).unwrap();
+        assert!(worst.rating <= best.rating);
+        assert!(worst.rating <= 500 && best.rating > 500, "worst {worst:?} best {best:?}");
     }
 
     #[test]

@@ -71,6 +71,14 @@ class CaptureService : Service() {
     private var lastRocketIntro = 0L
     private val battle by lazy { BattleLive(this) }
     private var lastBattleScan = 0L
+    /**
+     * When the text of a battle screen was last read. Battle frames often look like an encounter
+     * to the thumbnail classifier (same grass and sky), so the text decides: while this is recent,
+     * encounter-looking frames are read as battle frames.
+     */
+    private var lastBattleText = 0L
+    /** When a screen just before a battle (Rocket VS, party select) was last seen. */
+    private var lastBattleStart = 0L
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var bubbleInBattle = false
     private var auditSaves = 0
@@ -168,14 +176,21 @@ class CaptureService : Service() {
             if (label in ROCKET_LABELS) lastRocketSeen = now
             if (res.known && label in BATTLE_START_LABELS) {
                 battle.reset()
+                lastBattleStart = now
                 if (label != "party_select") lastRocketIntro = now
             }
             // Live matchups: read the battle screen every ~1.5 s while a battle is on.
-            if (res.known && label in BATTLE_LABELS && Prefs.battleOverlay(this) && now - lastBattleScan > BATTLE_SCAN_MS) {
+            val battleLikely = now - lastBattleText < BATTLE_TEXT_MS || now - lastBattleStart < BATTLE_START_MS
+            // Mid-battle frames (charged-attack animation, shield prompt, swap menu) get many labels;
+            // while battle text was read recently only a clear exit screen ends battle mode.
+            val battleSticky = now - lastBattleText < BATTLE_STICKY_MS && label !in BATTLE_EXIT_LABELS
+            val inBattle = Prefs.battleOverlay(this) && res.known &&
+                (label in BATTLE_LABELS || battleSticky || (label in BATTLE_LOOKALIKES && battleLikely))
+            if (inBattle && now - lastBattleScan > BATTLE_SCAN_MS) {
                 lastBattleScan = now
-                scanBattle(it, now)
+                scanBattle(it, now, label)
             }
-            if (res.known && label !in BATTLE_LABELS && bubbleInBattle) placeBubble(false)
+            if (res.known && !inBattle && bubbleInBattle) placeBubble(false)
             // Forget the current Pokémon only when really leaving its page (a mislabelled frame of
             // the same page, e.g. "egg_detail", must not wipe it), or after 5 minutes.
             if (res.known && TransferWatch.waiting()) {
@@ -186,7 +201,7 @@ class CaptureService : Service() {
             current?.let { if (SystemClock.uptimeMillis() - it.at > 5 * 60_000) current = null }
             // Screens worth reading: scan once each time one settles (new Pokémon, swipe,
             // scroll, power-up…), never per frame.
-            if (label in SCAN_LABELS) {
+            if (label in SCAN_LABELS && !inBattle) {
                 if (label != lastLabel || res.changed) {
                     if (scanPendingSince == 0L) scanPendingSince = now
                 }
@@ -208,7 +223,7 @@ class CaptureService : Service() {
 
             if (label != lastLabel) {
                 lastLabel = label
-                if (label !in SCAN_LABELS && label !in BATTLE_LABELS) main.post { bubble?.text = "● $label" }
+                if (label !in SCAN_LABELS && !inBattle) main.post { bubble?.text = "● $label" }
             }
         }
     }
@@ -408,11 +423,18 @@ class CaptureService : Service() {
         )
     }
 
-    private fun scanEncounter(image: android.media.Image, now: Long) {
+    private fun scanEncounter(image: android.media.Image, now: Long, read: String? = null) {
         val bmp = toBitmap(image)
         val source = if (now - lastRocketSeen < ROCKET_WINDOW_MS) "shadow" else "wild"
         val summary = try {
-            val text = ocr.read(bmp)
+            val text = read ?: ocr.read(bmp)
+            // A battle screen the classifier took for an encounter: hand it to the battle overlay.
+            if (Prefs.battleOverlay(this) && battle.isBattle(text)) {
+                lastBattleText = now
+                lastBattleScan = now
+                showBattle(battle.onFrame(text, now, rocket = now - lastRocketIntro < ROCKET_WINDOW_MS))
+                return
+            }
             val other = NativeCore.contentLabel(text)
             val json = if (other.isNotEmpty()) "" else NativeCore.scanEncounter(text, source, Prefs.boostedTypes(this))
             if (other.isNotEmpty()) trackerSummary(image, bmp, other, text)
@@ -437,17 +459,65 @@ class CaptureService : Service() {
         main.post { bubble?.text = summary }
     }
 
-    private fun scanBattle(image: android.media.Image, now: Long) {
+    private fun scanBattle(image: android.media.Image, now: Long, label: String?) {
         val bmp = toBitmap(image)
+        var notBattle: String? = null
         val text = try {
-            battle.onFrame(ocr.read(bmp), now, rocket = now - lastRocketIntro < ROCKET_WINDOW_MS)
+            val lines = ocr.read(bmp)
+            if (battle.isBattle(lines)) {
+                lastBattleText = now
+                battle.onFrame(lines, now, rocket = now - lastRocketIntro < ROCKET_WINDOW_MS)
+            } else {
+                notBattle = lines
+                null
+            }
         } catch (e: Exception) {
             android.util.Log.w("OverPoke", "battle scan failed", e)
             null
         } finally {
             bmp.recycle()
         }
-        text?.let { t -> main.post { placeBubble(true); bubble?.text = t } }
+        showBattle(text)
+        // Taken for a battle only because one was about to start: a real encounter still gets read.
+        if (notBattle != null && label == ENCOUNTER && now - lastBattleText >= BATTLE_TEXT_MS) scanEncounter(image, now, notBattle)
+    }
+
+    private var lastBattleLog: String? = null
+
+    private fun showBattle(text: String?) {
+        text ?: return
+        if (text != lastBattleLog) {
+            lastBattleLog = text
+            ActivityLog.add("battle · " + text.replace("\n", " · "))
+        }
+        main.post { placeBubble(true); bubble?.text = text }
+        battle.newCounters?.let { c ->
+            battle.newCounters = null
+            val ok = copyToClipboard(c.search)
+            notifyCopy("Best vs ${c.enemy}: ${c.names.joinToString(", ")}", "Tap to copy the search: ${c.search}", c.search)
+            ActivityLog.add("rocket · best vs ${c.enemy}: ${c.names.joinToString(", ")} · ${if (ok) "✂ copied" else "tap notification to copy"} ${c.search}")
+        }
+    }
+
+    /** A notification whose tap copies [copy] (CopyActivity); the user pastes it themselves. */
+    private fun notifyCopy(title: String, text: String, copy: String) {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(NAMES_CHANNEL, "Nickname suggestions", NotificationManager.IMPORTANCE_DEFAULT))
+        val tap = PendingIntent.getActivity(
+            this, copy.hashCode(),
+            Intent(this, app.overpoke.CopyActivity::class.java).putExtra(app.overpoke.CopyActivity.EXTRA_TEXT, copy)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        nm.notify(
+            COUNTERS_NOTIFICATION_ID,
+            Notification.Builder(this, NAMES_CHANNEL)
+                .setSmallIcon(android.R.drawable.ic_menu_search)
+                .setContentTitle(title).setContentText(text)
+                .setStyle(Notification.BigTextStyle().bigText(text))
+                .setContentIntent(tap).setAutoCancel(true)
+                .build(),
+        )
     }
 
     /** In battle the bubble moves left, below the top bar, so it hides neither side's name/CP. */
@@ -584,6 +654,7 @@ class CaptureService : Service() {
         private const val CHANNEL = "capture"
         private const val NOTIFICATION_ID = 1
         private const val NAME_NOTIFICATION_ID = 2
+        private const val COUNTERS_NOTIFICATION_ID = 3
         private const val NAMES_CHANNEL = "names"
         private const val ACTIVE_INTERVAL_MS = 250L
         private const val IDLE_INTERVAL_MS = 800L
@@ -607,6 +678,18 @@ class CaptureService : Service() {
         /** Screens just before a battle: the next battle is a new team. */
         private val BATTLE_START_LABELS = setOf("party_select", "rocket_vs", "rocket_leader")
         private const val BATTLE_SCAN_MS = 1500L
+        /** Screens a battle frame is often mistaken for (same arena background). */
+        private val BATTLE_LOOKALIKES = setOf("encounter", "catch_throw", "buddy", "ar_camera")
+        /** Battle text this recent keeps look-alike frames in battle mode (the text can be hidden
+         *  for a few seconds by a charged-attack animation or the shield prompt). */
+        private const val BATTLE_TEXT_MS = 8000L
+        /** Battle text this recent keeps the overlay up on any screen but an exit one. */
+        private const val BATTLE_STICKY_MS = 15_000L
+        /** Screens that mean the battle is really over. */
+        private val BATTLE_EXIT_LABELS = setOf("map", "main_menu", "rocket_summary", "pvp_summary", DETAIL, "storage_grid")
+        /** After a battle-start screen, arena frames are read as battle frames this long, so the
+         *  first ranking shows without waiting for the encounter scan to settle. */
+        private const val BATTLE_START_MS = 20_000L
         private const val SETTLE_MS = 600L
         private const val SETTLE_POKEMON_MS = 350L
         private const val MIN_SCAN_GAP_POKEMON_MS = 400L
