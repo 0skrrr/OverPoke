@@ -20,6 +20,7 @@ object FactsStore {
             // A storage search for one tag: the cards shown are the Pokémon that have it.
             val searchFact = (0 until facts.length()).map { facts.getJSONObject(it) }.firstOrNull { it.getString("kind") == "search" }
             val searchTag = searchFact?.let { TagSync.searchedTag(db, it.getString("query")) }
+            searchFact?.let { TransferWatch.onSearch(it.getString("query"), it.getInt("results")) }
             val cards = mutableListOf<Long>()
             for (i in 0 until facts.length()) {
                 val f = facts.getJSONObject(i)
@@ -59,7 +60,7 @@ object FactsStore {
                         cards += id
                         if (f.has("selected")) TransferWatch.onCard(id, f.getBoolean("selected"))
                     }
-                    "selectMode" -> TransferWatch.onSelectMode()
+                    "selectMode" -> TransferWatch.onSelectMode(f.optIntOrNull("selected"))
                     "gymBadge" -> gymBadge(db, f, now)
                     "gymName" -> gymName(db, f, now)
                     "buddy" -> buddy(db, f, now)
@@ -84,7 +85,9 @@ object FactsStore {
                 ?.let { SpeciesSweep.onStorageCount(db, it.getInt("value"), now) }
             // Storage in normal mode (cards shown, not selecting): a waiting transfer went through.
             val kinds = (0 until facts.length()).map { facts.getJSONObject(it).getString("kind") }
-            if ("gridCard" in kinds && "selectMode" !in kinds && TransferWatch.waiting()) TransferWatch.onDone(db, now)
+            if ("gridCard" in kinds && "selectMode" !in kinds) {
+                if (TransferWatch.waiting()) TransferWatch.onDone(db, now, searchFact?.let { it.getString("query") to it.getInt("results") }) else TransferWatch.onNormalMode()
+            }
             if ((0 until facts.length()).any { facts.getJSONObject(it).getString("kind").startsWith("friend") }) mergeCutNames(db)
             if (searchTag != null) TagSync.onSearch(db, searchTag, searchFact.getInt("results"), cards, now)
             db.setTransactionSuccessful()

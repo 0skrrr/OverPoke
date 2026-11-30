@@ -80,7 +80,7 @@ class CaptureService : Service() {
     /** When a screen just before a battle (Rocket VS, party select) was last seen. */
     private var lastBattleStart = 0L
     private var bubbleParams: WindowManager.LayoutParams? = null
-    private var bubbleInBattle = false
+    @Volatile private var bubbleInBattle = false
     private var auditSaves = 0
 
     // Detail-page scanning: scan once each time a detail page settles (new Pokémon, swipe, power-up).
@@ -137,7 +137,17 @@ class CaptureService : Service() {
         )
     }
 
+    private var exitFrames = 0
+
     private fun onFrame(r: ImageReader) {
+        // A bug in one frame's handling must never stop screen reading for the rest of the session.
+        try { handleFrame(r) } catch (e: Exception) {
+            android.util.Log.e("OverPoke", "frame failed", e)
+            ActivityLog.add("⚠ frame failed: ${e.javaClass.simpleName} ${e.message?.take(80) ?: ""}")
+        }
+    }
+
+    private fun handleFrame(r: ImageReader) {
         val image = r.acquireLatestImage() ?: return
         image.use {
             if (ownScreenVisible) return
@@ -183,14 +193,17 @@ class CaptureService : Service() {
             val battleLikely = now - lastBattleText < BATTLE_TEXT_MS || now - lastBattleStart < BATTLE_START_MS
             // Mid-battle frames (charged-attack animation, shield prompt, swap menu) get many labels;
             // while battle text was read recently only a clear exit screen ends battle mode.
-            val battleSticky = now - lastBattleText < BATTLE_STICKY_MS && label !in BATTLE_EXIT_LABELS
+            // One exit-looking frame is not enough: a charged-attack flash can look like the map.
+            exitFrames = if (res.known && label in BATTLE_EXIT_LABELS) exitFrames + 1 else 0
+            val battleSticky = now - lastBattleText < BATTLE_STICKY_MS && exitFrames < 2
             val inBattle = Prefs.battleOverlay(this) && res.known &&
                 (label in BATTLE_LABELS || battleSticky || (label in BATTLE_LOOKALIKES && battleLikely))
             if (inBattle && now - lastBattleScan > BATTLE_SCAN_MS) {
                 lastBattleScan = now
                 scanBattle(it, now, label)
             }
-            if (res.known && !inBattle && bubbleInBattle) placeBubble(false)
+            // Window changes must happen on the main thread (doing it here crashed mid-battle).
+            if (res.known && !inBattle && bubbleInBattle) main.post { placeBubble(false) }
             // Forget the current Pokémon only when really leaving its page (a mislabelled frame of
             // the same page, e.g. "egg_detail", must not wipe it), or after 5 minutes.
             if (res.known && TransferWatch.waiting()) {
@@ -208,8 +221,10 @@ class CaptureService : Service() {
                 // Pokémon pages: shorter waits, so the name is copied sooner (the appraisal bars are
                 // guarded against mid-animation reads in scanDetail instead).
                 val pokemonPage = label == DETAIL || label == APPRAISAL
-                val settle = if (pokemonPage) SETTLE_POKEMON_MS else SETTLE_MS
-                val gap = if (pokemonPage) MIN_SCAN_GAP_POKEMON_MS else MIN_SCAN_GAP_MS
+                // Dialogs (a transfer confirmation) are often tapped away within a second: read at once.
+                val quick = label in QUICK_LABELS
+                val settle = if (quick) 0L else if (pokemonPage) SETTLE_POKEMON_MS else SETTLE_MS
+                val gap = if (quick) MIN_SCAN_GAP_DIALOG_MS else if (pokemonPage) MIN_SCAN_GAP_POKEMON_MS else MIN_SCAN_GAP_MS
                 if (scanPendingSince != 0L && (!res.changed || now - scanPendingSince > settle) && now - lastScan > gap) {
                     scanPendingSince = 0L
                     lastScan = now
@@ -288,6 +303,9 @@ class CaptureService : Service() {
         } finally {
             bmp.recycle()
         }
+        // A real nickname dialog says nothing worth logging (it's read only in case it's a transfer).
+        // The bubble keeps its "paste as nickname" hint, which the user is reading right now.
+        if (summary == "● nickname_dialog") return
         ActivityLog.add(summary.removePrefix("● ").replace("\n", " · "))
         main.post { bubble?.text = summary }
     }
@@ -455,6 +473,9 @@ class CaptureService : Service() {
         } finally {
             bmp.recycle()
         }
+        // A real nickname dialog says nothing worth logging (it's read only in case it's a transfer).
+        // The bubble keeps its "paste as nickname" hint, which the user is reading right now.
+        if (summary == "● nickname_dialog") return
         ActivityLog.add(summary.removePrefix("● ").replace("\n", " · "))
         main.post { bubble?.text = summary }
     }
@@ -548,6 +569,9 @@ class CaptureService : Service() {
         } finally {
             bmp.recycle()
         }
+        // A real nickname dialog says nothing worth logging (it's read only in case it's a transfer).
+        // The bubble keeps its "paste as nickname" hint, which the user is reading right now.
+        if (summary == "● nickname_dialog") return
         ActivityLog.add(summary.removePrefix("● ").replace("\n", " · "))
         main.post { bubble?.text = summary }
     }
@@ -556,6 +580,7 @@ class CaptureService : Service() {
 
     /** Reads and saves a tracker screen from text already read off `bmp`. Returns the bubble text. */
     private fun trackerSummary(image: android.media.Image, bmp: Bitmap, label: String, text: String): String {
+            if (label == "trade_wait") app.overpoke.data.TradeWatch.onTradeScreen(app.overpoke.data.Db.get(this).writableDatabase, text, System.currentTimeMillis())
             val facts = org.json.JSONArray(NativeCore.scanFacts(label, text))
             if (label == "friend_profile") FriendLevel.fill(ocr, bmp, text, facts)
             val plane = image.planes[0]
@@ -698,7 +723,13 @@ class CaptureService : Service() {
             DETAIL, APPRAISAL, ENCOUNTER, "weather", "tags", "friends_list", "friend_profile", "gift_open", "items", "eggs",
             "egg_detail", "profile_me", "storage_grid", "storage_search", "tag_assign",
             "gym_detail", "gym_badges", "buddy_history", "dialog", "research_today", "battle_parties",
+            // The transfer confirmation is often taken for the nickname dialog (same white card).
+            "nickname_dialog",
+            // Trades: the Pokémon offered leaves storage (TradeWatch).
+            "trade_wait",
         )
+        private val QUICK_LABELS = setOf("dialog", "nickname_dialog")
+        private const val MIN_SCAN_GAP_DIALOG_MS = 300L
 
         fun start(ctx: Context, resultCode: Int, data: Intent) {
             ctx.startForegroundService(
