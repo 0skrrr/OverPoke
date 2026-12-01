@@ -191,9 +191,9 @@ class CaptureService : Service() {
 
             val label = res.labelName
             if (label in ROCKET_LABELS) lastRocketSeen = now
-            // Gym battles and raid lobbies, recognised by their text (the classifier calls gym
-            // battle frames encounters, catch screens, Rocket battles, even the map).
-            if (res.known && label == "gym") lastGymLabel = now
+            // Gym battles and raid lobbies, recognised by their text. The arena and VS screens have
+            // their own labels now; a few arena frames may still pass for encounters or the map.
+            if (res.known && label in GYM_LABELS) lastGymLabel = now
             if (res.known && label == "map") lastMapLabel = now
             val gymOn = Prefs.battleOverlay(this)
             if (gymOn && now - lastGymScan > GYM_SCAN_MS && (gym.active(now) || mayBeGymOrRaid(res, label, now))) {
@@ -773,7 +773,9 @@ class CaptureService : Service() {
         private val LEAVE_LABELS = setOf(
             "storage_grid", "storage_search", "tags", "map", "main_menu", "encounter", "encounter_items",
             "catch_throw", "catch_summary", "shop", "friends_list", "profile_me", "items", "eggs", "nearby_raids",
+            "gym_battle",
         )
+        private val GYM_LABELS = setOf("gym", "gym_vs", "gym_battle")
         private val ROCKET_LABELS = setOf("rocket_battle", "rocket_vs", "rocket_leader", "rocket_summary")
         private const val ROCKET_WINDOW_MS = 3 * 60 * 1000L
         /** Battle screens read for the live matchup overlay (trainer battles share Rocket's layout). */
@@ -784,7 +786,7 @@ class CaptureService : Service() {
         /** Gym / raid screens are read at most this often. */
         private const val GYM_SCAN_MS = 1500L
         /** Known screens that may be a gym lobby, VS, "NEXT UP", the result or a raid screen. */
-        private val GYM_PROBE_LABELS = setOf("gym", "party_pick", "party_select", "weather", "ar_camera", "dialog")
+        private val GYM_PROBE_LABELS = setOf("gym", "gym_vs", "gym_battle", "party_pick", "party_select", "weather", "ar_camera", "dialog")
         /** Unknown screens this soon after a gym are read too (raid screens have no label yet). */
         private const val GYM_HINT_MS = 60_000L
         private const val MAP_HINT_MS = 15_000L
