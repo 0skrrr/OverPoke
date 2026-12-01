@@ -1,0 +1,4 @@
+0.4044 0.0773 0.5926 0.1043	Kanto
+0.0996 0.1177 0.8972 0.1382	Register 100 Pokémon first discovered in
+0.1768 0.1424 0.8232 0.1613	the Kanto region to the Pokédex.
+0.4502 0.3924 0.5402 0.4113	148

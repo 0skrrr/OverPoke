@@ -1,0 +1,6 @@
+0.2184 0.3502 0.7848 0.3738	Do you want to transfer 8
+0.2026 0.3821 0.8039 0.4084	Pokémon to the professor?
+0.1314 0.4451 0.8685 0.4699	You cannot undo this action once you
+0.4140 0.4757 0.5864 0.4976	transfer.
+0.3859 0.5581 0.6141 0.5756	TRANSFER
+0.4115 0.6336 0.5885 0.6513	CANCEL
