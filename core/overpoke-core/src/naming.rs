@@ -107,6 +107,9 @@ pub struct NameInput {
     pub oid: u16,
 }
 
+/// A shadow at or above this IV % (and not already PvP / raid) is kept for the collection (CC).
+pub const SHADOW_KEEP_PCT: u8 = 80;
+
 /// PvP ranks at or below this count as a PvP keeper.
 pub const PVP_RANK_LIMIT: u16 = 50;
 
@@ -152,7 +155,13 @@ pub fn auto_purpose_with(input: &NameInput, r: &Rules) -> Purpose {
     let pct = total as f32 * 100.0 / 45.0;
     let pvp = |rank: Option<u16>| rank.is_some_and(|rank| rank <= r.pvp_rank_limit);
     // The pattern alone isn't special; being the only one of its pattern is (PATTERN_KEEP).
-    let special = input.flags & !flag::PATTERN_MASK != 0;
+    // Shadows are common (every Rocket catch): only a good one (≥ SHADOW_KEEP_PCT) is kept for
+    // the collection; a poor shadow is judged on its IVs like any other.
+    let mut special_flags = input.flags & !flag::PATTERN_MASK;
+    if pct < SHADOW_KEEP_PCT as f32 {
+        special_flags &= !flag::SHADOW;
+    }
+    let special = special_flags != 0;
     if total == 45 || total == 0 {
         Purpose::Hundo
     } else if input.flags & flag::PATTERN_KEEP != 0 {
@@ -330,6 +339,17 @@ mod tests {
         assert_eq!(auto_purpose_with(&input(15, 14, 14, Some(900), Some(900), flag::LEGENDARY), &Rules::default()), Purpose::Raid);
         // No letter for it in the name.
         assert!(!build(Purpose::Collection, &mew).contains('G'));
+    }
+
+    #[test]
+    fn shadows_kept_only_when_good() {
+        let p = |a, d, s, f| auto_purpose(&input(a, d, s, Some(900), Some(900), f));
+        assert_eq!(p(9, 7, 10, flag::SHADOW), Purpose::Transfer); // 58% shadow: XX
+        assert_eq!(p(10, 10, 10, flag::SHADOW), Purpose::Undecided); // 67% shadow: QQ
+        assert_eq!(p(12, 12, 12, flag::SHADOW), Purpose::Collection); // 80% shadow: CC
+        assert_eq!(p(15, 14, 13, flag::SHADOW), Purpose::Raid); // 93%: raid first
+        assert_eq!(p(9, 7, 10, flag::SHADOW | flag::SHINY), Purpose::Collection); // shiny still kept
+        assert_eq!(auto_purpose(&input(0, 15, 15, Some(3), None, flag::SHADOW)), Purpose::Pvp);
     }
 
     #[test]

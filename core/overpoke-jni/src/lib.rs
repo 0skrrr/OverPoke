@@ -368,6 +368,24 @@ pub extern "system" fn Java_app_overpoke_core_NativeCore_battleScreen(mut env: J
 }
 
 #[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_battleParty(mut env: JNIEnv, _c: JClass, ocr: JString) -> jstring {
+    let ocr = arg(&mut env, &ocr);
+    ret(&env, query::battle_party(&ocr))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_typeHint(mut env: JNIEnv, _c: JClass, ocr: JString) -> jstring {
+    let ocr = arg(&mut env, &ocr);
+    ret(&env, query::type_hint(&ocr))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_app_overpoke_core_NativeCore_typeCounters(mut env: JNIEnv, _c: JClass, typ: JString, cp: jint, owned: JString, n: jint) -> jstring {
+    let (typ, owned) = (arg(&mut env, &typ), arg(&mut env, &owned));
+    ret(&env, query::type_counters(&typ, cp.max(0) as u32, &owned, n.clamp(1, 30) as usize))
+}
+
+#[no_mangle]
 pub extern "system" fn Java_app_overpoke_core_NativeCore_liveMatchup(
     mut env: JNIEnv,
     _c: JClass,

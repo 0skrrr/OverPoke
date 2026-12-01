@@ -644,6 +644,36 @@ pub fn battle_screen(ocr: &str) -> String {
     json!({ "myName": b.my_name, "myOid": oid, "myCp": b.my_cp, "bench": b.bench, "theirCp": b.their_cp, "theirName": b.their_name }).to_string()
 }
 
+/// The "CHOOSE YOUR PARTY" screen: `[{"cp", "name", "oid"}, …]` left to right, or "null".
+pub fn battle_party(ocr: &str) -> String {
+    let lines = overpoke_core::detail::parse_lines(ocr);
+    let Some(p) = overpoke_core::battle::party(&lines) else { return "null".into() };
+    Value::Array(
+        p.into_iter()
+            .map(|(cp, name)| {
+                let oid = name.as_deref().and_then(overpoke_core::naming::parse).map(|x| x.oid);
+                json!({ "cp": cp, "name": name, "oid": oid })
+            })
+            .collect(),
+    )
+    .to_string()
+}
+
+/// A Rocket grunt's "super effective against X-type Pokémon" hint: the type name, or "".
+pub fn type_hint(ocr: &str) -> String {
+    overpoke_core::battle::type_hint(&overpoke_core::detail::parse_lines(ocr)).map(|t| types::name(t).to_string()).unwrap_or_default()
+}
+
+/// Best attackers from `owned` against a stand-in Pokémon of type `typ` (see `raid::type_foe`):
+/// `{"type", "picks": […]}` or "null".
+pub fn type_counters(typ: &str, cp: u32, owned: &str, n: usize) -> String {
+    let Some(g) = gd() else { return "null".into() };
+    let Some(t) = types::by_name(typ) else { return "null".into() };
+    let Some(foe) = overpoke_core::raid::type_foe(g, t, cp) else { return "null".into() };
+    let picks = overpoke_core::raid::best_counters_vs(g, foe, &owned_list(owned), &[], n);
+    json!({ "type": types::name(t), "picks": picks_json(&picks, foe.hp) }).to_string()
+}
+
 /// My battling Pokémon (same JSON as `matchups`) rated against the opponent on screen.
 pub fn live_matchup(mine: &str, their_name: &str, their_cp: u32, rocket: bool, shields: u8) -> String {
     use overpoke_core::matchup;
@@ -816,6 +846,22 @@ mod battle_tests {
         let b: Value = serde_json::from_str(&battle_screen("0.0354 0.0696 0.3955 0.0828\tPP015DFB587 CP 2553\n0.6013 0.0697 0.7203 0.0829\tCP 2909\n0.8164 0.0701 0.9586 0.0836\tPhantump\n")).unwrap();
         assert_eq!(b["theirName"], "Phantump");
         assert_eq!(b["myCp"], 2553);
+    }
+
+    #[test]
+    fn grunt_type_counters() {
+        // 1 Dec 2026: Bug-type grunt. Fire beats bug; Machamp (fighting, weak to its flying moves) doesn't.
+        let mine = r#"[{"id":1,"species":"machamp","cp":3313,"iv":null,"shadow":false,"fast":null,"charged":[]},
+                       {"id":2,"species":"charizard","cp":2553,"iv":null,"shadow":false,"fast":null,"charged":[]},
+                       {"id":3,"species":"vaporeon","cp":2946,"iv":null,"shadow":false,"fast":null,"charged":[]}]"#;
+        let hint = "0.1222 0.5477 0.7749 0.5654\tThese types are super effective against\n0.1254 0.5784 0.4534 0.5960\tBug-type Pokémon.\n";
+        assert_eq!(type_hint(hint), "bug");
+        let v: Value = serde_json::from_str(&type_counters("bug", 3000, mine, 3)).unwrap();
+        assert_eq!(v["picks"][0]["speciesName"], "Charizard");
+        assert_eq!(type_counters("nonsense", 3000, mine, 3), "null");
+        let p: Value = serde_json::from_str(&battle_party("0.2990 0.5174 0.7010 0.5351\tCHOOSE YOUR PARTY\n0.1375 0.6606 0.3379 0.6844\tCP 2553\n0.4015 0.6605 0.5953 0.6839\tCP 2559\n0.6686 0.6610 0.8587 0.6835\tCP 2032\n0.1125 0.7848 0.8810 0.7994\tPP015DFB587 XX0ETCD5H67 PP016FCC887\n")).unwrap();
+        assert_eq!(p[2]["cp"], 2032);
+        assert_eq!(p[1]["oid"], 474); // hand-edited names (the two PP) are matched by CP instead
     }
 
     #[test]

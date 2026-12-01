@@ -534,7 +534,9 @@ class CaptureService : Service() {
     private fun scanGym(image: android.media.Image, now: Long) {
         val bmp = toBitmap(image)
         val text = try {
-            gym.onFrame(ocr.read(bmp), now)
+            val lines = ocr.read(bmp)
+            // "Choose your party" (also a gym probe screen): remember the team for the battle overlay.
+            if (battle.onPartyScreen(lines, now)) null else gym.onFrame(lines, now)
         } catch (e: Exception) {
             android.util.Log.w("OverPoke", "gym scan failed", e)
             null
@@ -615,7 +617,7 @@ class CaptureService : Service() {
         val bmp = toBitmap(image)
         val summary = try {
             val text = ocr.read(bmp)
-            trackerSummary(image, bmp, NativeCore.contentLabel(text).ifEmpty { guessed }, text)
+            typeHintSummary(text) ?: trackerSummary(image, bmp, NativeCore.contentLabel(text).ifEmpty { guessed }, text)
         } catch (e: Exception) {
             android.util.Log.w("OverPoke", "tracker scan failed", e)
             "● $guessed"
@@ -627,6 +629,29 @@ class CaptureService : Service() {
         if (summary == "● nickname_dialog") return
         ActivityLog.add(summary.removePrefix("● ").replace("\n", " · "))
         main.post { bubble?.text = summary }
+    }
+
+    private var lastTypeHint: String? = null
+    private var lastTypeHintAt = 0L
+
+    /**
+     * A Team GO Rocket grunt's "Type Effectiveness" hint (tapping the grunt's type on the party
+     * screen): the best three stored attackers against that type, copied as a CP search.
+     */
+    private fun typeHintSummary(text: String): String? {
+        if (!Prefs.battleOverlay(this)) return null
+        val type = NativeCore.typeHint(text).ifEmpty { return null }
+        val now = SystemClock.uptimeMillis()
+        val repeat = type == lastTypeHint && now - lastTypeHintAt < 60_000
+        lastTypeHint = type
+        lastTypeHintAt = now
+        val c = battle.typeCounters(type) ?: return "● ${type.replaceFirstChar { it.uppercase() }}-type grunt (no counters in OverPoke yet)"
+        if (!repeat) {
+            val ok = copyToClipboard(c.search)
+            notifyCopy("Best vs ${c.enemy}: ${c.names.joinToString(", ")}", "Tap to copy the search: ${c.search}", c.search)
+            ActivityLog.add("rocket · best vs ${c.enemy}: ${c.names.joinToString(", ")} · ${if (ok) "✂ copied" else "tap notification to copy"} ${c.search}")
+        }
+        return "● vs ${c.enemy}: ${c.names.joinToString(", ")}\n✂ ${c.search}: paste in storage search"
     }
 
     private fun org.json.JSONArray.toListOfObjects() = (0 until length()).map { getJSONObject(it) }

@@ -27,6 +27,34 @@ class BattleLive(private val ctx: Context) {
     /** Set when a new Rocket opponent was identified; the service takes it (notification + copy). */
     var newCounters: Counters? = null
 
+    /** The party last seen on "Choose your party": (CP, OverPoke ID) per slot. Survives [reset]
+     *  (the Rocket VS screen comes after it) and fills in team members the bench never shows clearly. */
+    private var party: List<Pair<Int, Int?>> = emptyList()
+    private var partyAt = 0L
+
+    /** Read a "Choose your party" frame; returns whether it was one. */
+    fun onPartyScreen(ocrText: String, now: Long): Boolean {
+        val arr = NativeCore.battleParty(ocrText).takeIf { it != "null" }?.let(::JSONArray) ?: return false
+        val slots = (0 until arr.length()).map { arr.getJSONObject(it) }
+            .map { it.getInt("cp") to (if (it.isNull("oid")) null else it.getInt("oid")) }
+            .filter { it.first > 0 }
+        if (slots.isNotEmpty()) { party = slots; partyAt = now }
+        return true
+    }
+
+    /** The grunt's type hint: the best three from storage against that type, as a CP search. */
+    fun typeCounters(type: String): Counters? {
+        val ids = poolIds()
+        if (ids.isEmpty()) return null
+        val r = NativeCore.typeCounters(type, TYPE_FOE_CP, ownedJson(ids).toString(), 3).takeIf { it != "null" }?.let(::JSONObject) ?: return null
+        val picks = r.getJSONArray("picks")
+        val top = (0 until picks.length()).map { picks.getJSONObject(it) }
+        if (top.isEmpty()) return null
+        val search = top.map { "cp${it.getInt("cp")}" }.distinct().joinToString(",")
+        val label = type.replaceFirstChar { it.uppercase() } + "-type grunt"
+        return Counters(label, top.map { "${it.getString("speciesName")} ${it.getInt("cp")}" }, search)
+    }
+
     /** A new battle is starting (party picker or Rocket intro seen). */
     fun reset() {
         team.clear()
@@ -50,6 +78,10 @@ class BattleLive(private val ctx: Context) {
         val myOid = if (b.isNull("myOid")) null else b.getInt("myOid")
         val myName = if (b.isNull("myName")) null else b.getString("myName")
         if (myCp != null && (myCp in team || team.size < 3)) team[myCp] = team[myCp] ?: resolve(myCp, myOid, myName)
+        // The party picked just before: if the active Pokémon is in it, that's the whole team.
+        if (myCp != null && team.size < 3 && now - partyAt < PARTY_MS && party.any { it.first == myCp }) {
+            for ((cp, oid) in party) if (cp !in team && team.size < 3) team[cp] = resolve(cp, oid, null)
+        }
         val bench = b.getJSONArray("bench")
         for (i in 0 until bench.length()) bench.getInt(i).let { cp -> if (cp !in team && team.size < 3) team[cp] = resolve(cp, null, null) }
         val ids = team.values.filterNotNull().distinct()
@@ -94,9 +126,7 @@ class BattleLive(private val ctx: Context) {
 
     /** My strongest stored Pokémon ranked against [theirName]; the top three as a CP search. */
     private fun storageCounters(theirName: String, theirCp: Int): Counters? {
-        val ids = Db.get(ctx).readableDatabase.rawQuery(
-            "SELECT id FROM pokemon WHERE gone_at IS NULL AND species_id != '?' ORDER BY cp DESC LIMIT $POOL", null,
-        ).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
+        val ids = poolIds()
         if (ids.isEmpty()) return null
         val r = NativeCore.liveMatchup(ownedJson(ids).toString(), theirName, theirCp, true, SHIELDS).takeIf { it != "null" }?.let(::JSONObject) ?: return null
         val rows = r.getJSONArray("mine")
@@ -106,6 +136,11 @@ class BattleLive(private val ctx: Context) {
         val search = top.map { "cp${it.getInt("cp")}" }.distinct().joinToString(",")
         return Counters(r.getString("enemyName"), top.map { "${it.getString("speciesName")} ${it.getInt("cp")}" }, search)
     }
+
+    /** The strongest stored Pokémon (the candidates for counters). */
+    private fun poolIds(): List<Long> = Db.get(ctx).readableDatabase.rawQuery(
+        "SELECT id FROM pokemon WHERE gone_at IS NULL AND species_id != '?' ORDER BY cp DESC LIMIT $POOL", null,
+    ).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0)) } }
 
     /** The saved Pokémon in this battle: by its OverPoke name if readable, else its exact CP. */
     private fun resolve(cp: Int, oid: Int?, name: String?): Long? {
@@ -150,5 +185,9 @@ class BattleLive(private val ctx: Context) {
         private const val SHIELDS = 2
         /** Strongest stored Pokémon considered for Rocket counters. */
         private const val POOL = 120
+        /** A party picked this long before the battle frame still counts as this battle's team. */
+        private const val PARTY_MS = 5 * 60_000L
+        /** Grunt Pokémon's displayed CP is inflated; for ranking only the type matters much. */
+        private const val TYPE_FOE_CP = 3000
     }
 }

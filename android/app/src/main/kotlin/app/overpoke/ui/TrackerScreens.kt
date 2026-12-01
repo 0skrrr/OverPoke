@@ -288,7 +288,7 @@ fun CaptureScreen(modifier: Modifier) {
             RuleField("RR (raid) when IV is at least", raid, "%") { raid = it; save() }
             RuleField("PP (PvP) when Great/Ultra rank is at most", pvp, "") { pvp = it; save() }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Keep shiny / lucky / shadow / event as CC (collection)", Modifier.weight(1f))
+                Text("Keep shiny / lucky / event (and shadows 80%+) as CC (collection)", Modifier.weight(1f))
                 Switch(keep, { keep = it; save() })
             }
             OutlinedButton(onClick = {

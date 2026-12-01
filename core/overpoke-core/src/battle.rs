@@ -27,6 +27,19 @@ fn cp_of(s: &str) -> Option<u32> {
     rest.parse().ok().filter(|&n| (10..=10000).contains(&n))
 }
 
+/// A bench label on the right edge, where the benched Pokémon's sprite often covers part of
+/// "CP": also accepts "C2032" / "P2032". Still digits only after it, so garbage is skipped.
+fn bench_cp_of(s: &str) -> Option<u32> {
+    cp_of(s).or_else(|| {
+        let t = s.trim().trim_matches(|c: char| !c.is_alphanumeric()).to_uppercase();
+        let rest = t.strip_prefix('C').or_else(|| t.strip_prefix('P'))?.trim();
+        if !(3..=5).contains(&rest.len()) || !rest.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        rest.parse().ok().filter(|&n| (10..=10000).contains(&n))
+    })
+}
+
 /// "PP015DFB587 CP 2553" → ("PP015DFB587", 2553).
 fn name_and_cp(s: &str) -> Option<(String, u32)> {
     let up = s.to_uppercase();
@@ -77,12 +90,46 @@ pub fn read(lines: &[Line]) -> Option<BattleScreen> {
     let mut bench: Vec<u32> = lines
         .iter()
         .filter(|l| l.cy() > 0.4 && l.cy() < 0.9)
-        .filter_map(|l| cp_of(&l.text))
+        .filter_map(|l| if l.l > 0.75 { bench_cp_of(&l.text) } else { cp_of(&l.text) })
         .filter(|cp| Some(*cp) != my_cp)
         .collect();
     bench.dedup();
     bench.truncate(2);
     Some(BattleScreen { my_name, my_cp, bench, their_cp, their_name })
+}
+
+/// The party about to fight, from the "CHOOSE YOUR PARTY" screen: each slot's CP, left to right,
+/// with its nickname when the names line splits cleanly into one word per slot.
+pub fn party(lines: &[Line]) -> Option<Vec<(u32, Option<String>)>> {
+    let has = |t: &str| lines.iter().any(|l| l.text.to_uppercase().contains(t));
+    if !has("CHOOSE YOUR PARTY") && !has("USE THIS PARTY") {
+        return None;
+    }
+    // The party card's CP row (the first row of CPs from the top, inside the card).
+    let cps: Vec<&Line> = lines.iter().filter(|l| l.l > 0.05 && l.r < 0.95 && cp_of(&l.text).is_some()).collect();
+    let row_y = cps.iter().map(|l| l.cy()).min_by(|a, b| a.total_cmp(b))?;
+    let mut row: Vec<&&Line> = cps.iter().filter(|l| (l.cy() - row_y).abs() < 0.015).collect();
+    row.sort_by(|a, b| a.l.total_cmp(&b.l));
+    if row.is_empty() || row.len() > 3 {
+        return None;
+    }
+    // Names sit under the sprites, ~0.1–0.15 below the CPs: one line, or one line per slot.
+    let mut names: Vec<&Line> = lines.iter().filter(|l| l.cy() > row_y + 0.07 && l.cy() < row_y + 0.17 && !l.text.to_uppercase().contains("PARTY")).collect();
+    names.sort_by(|a, b| a.l.total_cmp(&b.l));
+    let words: Vec<String> = names.iter().flat_map(|l| l.text.split_whitespace().map(str::to_string)).collect();
+    let named = words.len() == row.len();
+    Some(row.iter().enumerate().map(|(i, l)| (cp_of(&l.text).unwrap_or(0), named.then(|| words[i].clone()))).collect())
+}
+
+/// The type a Team GO Rocket grunt's "Type Effectiveness" hint is about ("These types are super
+/// effective against Bug-type Pokémon.") → the type index.
+pub fn type_hint(lines: &[Line]) -> Option<u8> {
+    let all: String = lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" ");
+    let low = all.to_lowercase();
+    let i = low.find("effective against")?;
+    let rest = &low[i + "effective against".len()..];
+    let word: String = rest.trim_start().chars().take_while(|c| c.is_alphabetic()).collect();
+    crate::types::by_name(&word)
 }
 
 /// The opponent's species from its displayed name. In a Team GO Rocket battle the opponent is
@@ -134,6 +181,54 @@ mod tests {
         assert_eq!(s.my_cp, Some(2553));
         assert_eq!(s.their_name, "Trevenant");
         assert_eq!(s.bench, vec![2467, 2334]);
+    }
+
+    /// 1 Dec 2026: the benched Charizard's tail hides the "P" of "CP2032".
+    const CLIPPED: &str = "0.0354 0.0698 0.2379 0.0828\tPP015DFB587
+0.2730 0.0688 0.3957 0.0826\tCP 2553
+0.6011 0.0694 0.7204 0.0832\tCP 2594
+0.8359 0.0695 0.9583 0.0831\tVenonat
+0.8449 0.5762 0.9524 0.5911\tCP 2559
+0.8457 0.6628 0.9582 0.6817\tC2032
+0.4212 0.9419 0.5723 0.9535\tOVERHEAT
+";
+    const PARTY: &str = "0.2990 0.5174 0.7010 0.5351\tCHOOSE YOUR PARTY
+0.1375 0.6606 0.3379 0.6844\tCP 2553
+0.2692 0.5850 0.7309 0.6133\tPrevious battle party
+0.3376 0.6221 0.6559 0.6381\tTap to swap Pokémon
+0.4015 0.6605 0.5953 0.6839\tCP 2559
+0.6686 0.6610 0.8587 0.6835\tCP 2032
+0.1125 0.7848 0.8810 0.7994\tPP015DFB587 XX0ETCD5H67 PP016FCC887
+0.3183 0.8648 0.6785 0.8808\tUSE THIS PARTY
+";
+    const HINT: &str = "0.2987 0.3069 0.6981 0.3303\tType Effectiveness
+0.2102 0.4823 0.3203 0.5035\tFlying
+0.4614 0.4833 0.5326 0.5006\tFire
+0.6913 0.4855 0.7781 0.5000\tRock
+0.1222 0.5477 0.7749 0.5654\tThese types are super effective against
+0.1254 0.5784 0.4534 0.5960\tBug-type Pokémon.
+0.4566 0.6555 0.5402 0.6802\tOK
+";
+
+    #[test]
+    fn clipped_bench_cp() {
+        assert_eq!(read(&parse_lines(CLIPPED)).unwrap().bench, vec![2559, 2032]);
+    }
+
+    #[test]
+    fn party_screen() {
+        let p = party(&parse_lines(PARTY)).unwrap();
+        assert_eq!(
+            p,
+            vec![(2553, Some("PP015DFB587".into())), (2559, Some("XX0ETCD5H67".into())), (2032, Some("PP016FCC887".into()))]
+        );
+        assert!(party(&parse_lines(FIGHT)).is_none());
+    }
+
+    #[test]
+    fn grunt_type_hint() {
+        assert_eq!(type_hint(&parse_lines(HINT)), crate::types::by_name("bug"));
+        assert_eq!(type_hint(&parse_lines(FIGHT)), None);
     }
 
     #[test]

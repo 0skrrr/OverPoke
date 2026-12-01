@@ -58,6 +58,12 @@ object NativeCore {
     /** 1-v-1 ratings of my Pokémon against each opponent species (planning only): JSON array. */
     /** Battle screen (my active name/CP, bench CPs, opponent species/CP): JSON or "null". */
     @JvmStatic external fun battleScreen(ocr: String): String
+    /** "Choose your party" screen: [{cp, name, oid}…] left to right, or "null". */
+    @JvmStatic external fun battleParty(ocr: String): String
+    /** A Rocket grunt's type hint ("super effective against Bug-type Pokémon"): the type, or "". */
+    @JvmStatic external fun typeHint(ocr: String): String
+    /** Best stored attackers against a Pokémon of [type]: {type, picks:[…]} or "null". */
+    @JvmStatic external fun typeCounters(type: String, cp: Int, owned: String, n: Int): String
     /** My battling Pokémon rated 1-v-1 against the opponent on screen: JSON or "null". */
     @JvmStatic external fun liveMatchup(mine: String, theirName: String, theirCp: Int, rocket: Boolean, shields: Int): String
     @JvmStatic external fun matchups(league: String, mine: String, enemies: String, shields: Int): String

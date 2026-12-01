@@ -120,6 +120,36 @@ impl Foe {
     }
 }
 
+/// Stand-ins for "a Pokémon of type t", one per type (built once from the game data).
+static TYPE_FOES: std::sync::OnceLock<Vec<Species>> = std::sync::OnceLock::new();
+
+/// A Team GO Rocket grunt's hint names only a type; its lineup shows up one Pokémon at a time.
+/// Until then, rank against a stand-in: mono-`t`, average fully evolved stats, using every fast
+/// move of that type. Rewards attackers that hit `t` hard and take its moves well.
+pub fn type_foe(gd: &'static GameData, t: u8, cp: u32) -> Option<Foe> {
+    let foes = TYPE_FOES.get_or_init(|| {
+        let Some(template) = gd.species.first() else { return Vec::new() };
+        (0..crate::types::TYPE_COUNT as u8)
+            .map(|t| {
+                let mut s = template.clone();
+                s.id = format!("type_{}", crate::types::name(t));
+                s.name = format!("{}-type", crate::types::name(t));
+                s.types = [t, crate::types::NONE];
+                s.base = ivcalc::BaseStats { atk: 190, def: 150, sta: 170 };
+                let of_type = |fast: bool| -> Vec<u16> {
+                    gd.moves.iter().enumerate().filter(|(_, m)| m.is_fast == fast && m.typ == t && m.pve.is_some()).map(|(i, _)| i as u16).collect()
+                };
+                s.fast = of_type(true);
+                s.charged = of_type(false);
+                s.elite = Vec::new();
+                s
+            })
+            .collect()
+    });
+    let s = foes.get(t as usize).filter(|s| !s.fast.is_empty())?;
+    Some(Foe::defender(s, cp))
+}
+
 /// Foe damage per second on `me` (average over its fast moves, ×1.5 for charged moves).
 fn boss_pressure(gd: &'static GameData, foe: &Foe, me: &Combatant, weather: &[u8]) -> f64 {
     let boss = foe.species;
