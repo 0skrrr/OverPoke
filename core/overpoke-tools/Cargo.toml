@@ -1,0 +1,10 @@
+[package]
+name = "overpoke-tools"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+overpoke-core = { path = "../overpoke-core" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+serde_json = "1"

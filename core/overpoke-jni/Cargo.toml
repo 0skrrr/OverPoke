@@ -1,0 +1,13 @@
+[package]
+name = "overpoke-jni"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "overpoke"
+crate-type = ["cdylib"]
+
+[dependencies]
+overpoke-core = { path = "../overpoke-core" }
+jni = { version = "0.21", default-features = false }
+serde_json = "1"
