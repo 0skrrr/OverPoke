@@ -272,6 +272,7 @@ class CaptureService : Service() {
 
     /** Appraisal bars from the last read taken while the screen was still moving. */
     private var unconfirmedBars: String? = null
+    private var rejectedBarReads = 0
 
     private fun scanDetail(image: android.media.Image, stable: Boolean = true) {
         main.post { bubble?.text = "● reading…" }
@@ -292,7 +293,7 @@ class CaptureService : Service() {
             // Blanche/Candela/Spark's appraisal intro covers the page for a moment.
             else if (json == "null" && lines.contains("available to analyze")) "● appraising…"
             else if (json == "null") scrolledSummary(lines)
-            else if (barsStillFilling(json, stable)) "● appraising…"
+            else if (barsStillFilling(json)) "● appraising…"
             else {
                 // A page still settling (fading in) is no proof a pattern icon is new.
                 val saved = PokemonStore.save(this, org.json.JSONObject(json).put("stable", stable))
@@ -329,20 +330,26 @@ class CaptureService : Service() {
 
     /**
      * The appraisal bars fill up together as an animation, so a read taken mid-way shows three
-     * equal bars ([4,4,4], [11,11,11]). Those (and any read when the CP is covered) only count once the next read agrees; anything else
-     * counts at once, because half-filled bars essentially never fit the Pokémon's CP and HP (its
-     * level is pinned by the stardust cost) and the IV solver rejects them. Waiting for a still
+     * equal bars ([4,4,4], [11,11,11]). Those (and any read when the CP is covered) only count once
+     * the next read agrees. Bars that don't fit the Pokémon's CP and HP are rejected by the IV
+     * solver and read again; anything else counts at once. Waiting for a still
      * screen instead failed on lucky Pokémon (the sparkles never stop) and quick taps.
      */
-    private fun barsStillFilling(json: String, stable: Boolean): Boolean {
+    private fun barsStillFilling(json: String): Boolean {
         val obj = org.json.JSONObject(json)
+        if (obj.optBoolean("barsRejected") && rejectedBarReads < MAX_REJECTED_BAR_READS) {
+            rejectedBarReads++
+            scanPendingSince = SystemClock.uptimeMillis()
+            return true
+        }
+        rejectedBarReads = 0
         val arr = obj.optJSONArray("appraisal") ?: run { unconfirmedBars = null; return false }
         val bars = arr.toString()
         val allEqual = arr.length() == 3 && arr.getInt(0) == arr.getInt(1) && arr.getInt(1) == arr.getInt(2)
         // Without the CP (covered by a big Pokémon) there's no CP check to reject half-filled
-        // bars, so on a moving screen every read waits for the next one to agree.
+        // bars, so every read waits for the next one to agree.
         val needsTwo = allEqual || obj.isNull("cp")
-        if (stable || !needsTwo || bars == unconfirmedBars) { unconfirmedBars = null; return false }
+        if (!needsTwo || bars == unconfirmedBars) { unconfirmedBars = null; return false }
         unconfirmedBars = bars
         scanPendingSince = SystemClock.uptimeMillis()  // read again right away
         return true
@@ -791,7 +798,7 @@ class CaptureService : Service() {
         private const val GYM_HINT_MS = 60_000L
         private const val MAP_HINT_MS = 15_000L
         /** Screens a battle frame is often mistaken for (same arena background). */
-        private val BATTLE_LOOKALIKES = setOf("encounter", "catch_throw", "buddy", "ar_camera")
+        private val BATTLE_LOOKALIKES = setOf("encounter", "catch_throw", "catch_wobble", "buddy", "ar_camera")
         /** Battle text this recent keeps look-alike frames in battle mode (the text can be hidden
          *  for a few seconds by a charged-attack animation or the shield prompt). */
         private const val BATTLE_TEXT_MS = 8000L
@@ -805,6 +812,7 @@ class CaptureService : Service() {
         private const val SETTLE_MS = 600L
         private const val SETTLE_POKEMON_MS = 350L
         private const val MIN_SCAN_GAP_POKEMON_MS = 400L
+        private const val MAX_REJECTED_BAR_READS = 5
         private const val MIN_SCAN_GAP_MS = 700L
         private val SCAN_LABELS = setOf(
             DETAIL, APPRAISAL, ENCOUNTER, "weather", "tags", "friends_list", "friend_profile", "gift_open", "items", "eggs",

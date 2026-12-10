@@ -90,6 +90,28 @@ fn appraisal_bars_machamp() {
     assert_eq!(read_bars(img.as_raw(), w as usize, h as usize, w as usize * 4, 4, &l), Some([15, 13, 14]));
 }
 
+#[test]
+fn appraisal_bars_touched_by_popup() {
+    use overpoke_core::appraisal::read_bars;
+    let dir = env!("CARGO_MANIFEST_DIR");
+    let img = image::open(format!("{dir}/tests/fixtures/appraisal_bars_popup.png")).unwrap().to_rgba8();
+    let (w, h) = img.dimensions();
+    let l = parse_lines("0.1151 0.0634 0.2193 0.1577\tAttack\n0.1158 0.3306 0.2412 0.4135\tDefense\n0.1158 0.5901 0.1640 0.6825\tHP\n");
+    assert_eq!(read_bars(img.as_raw(), w as usize, h as usize, w as usize * 4, 4, &l), Some([15, 13, 12]));
+}
+
+#[test]
+fn bars_never_overrule_a_readable_cp() {
+    let gd = embedded().unwrap();
+    let l = lines("detail_scatterbug_wrong_name");
+    let solve = |ivs| overpoke_core::detail::resolve_with(gd, &l, Some(ivs), None);
+    for misread in [[15, 13, 10], [7, 7, 7]] {
+        assert!(solve(misread).is_none(), "{misread:?}");
+    }
+    let s = solve([15, 13, 12]).unwrap();
+    assert_eq!((s.species.id.as_str(), s.page.cp, s.candidates.len()), ("scatterbug", Some(205), 1));
+}
+
 /// Shadow Cubone caught from Rocket Leader Cliff: PURIFY button ⇒ shadow ⇒ ×1.2 stardust (961).
 #[test]
 fn shadow_cubone() {
@@ -274,12 +296,12 @@ fn appraisal_hides_tags() {
 fn vivillon_patterns() {
     use overpoke_core::vivillon::{classify, difference, fingerprint, SAME_BELOW};
     let dir = env!("CARGO_MANIFEST_DIR");
-    let fp = |file: &str, shift: f32| {
+    let fp_at = |file: &str, evolve: &str| {
         let img = image::open(format!("{dir}/tests/fixtures/vivillon_{file}.png")).unwrap().to_rgba8();
         let (w, h) = img.dimensions();
-        let line = format!("{:.4} 0.6560 0.4130 0.7440\tEVOLVE\n", (182.0 + shift) / 720.0);
-        fingerprint(img.as_raw(), w as usize, h as usize, w as usize * 4, 4, &parse_lines(&line)).unwrap()
+        fingerprint(img.as_raw(), w as usize, h as usize, w as usize * 4, 4, &parse_lines(evolve)).unwrap()
     };
+    let fp = |file: &str, shift: f32| fp_at(file, &format!("{:.4} 0.6560 0.4130 0.7440\tEVOLVE\n", (182.0 + shift) / 720.0));
     let (sun, tundra, monsoon, ocean, tundra2) = (fp("sun", 0.0), fp("tundra", 0.0), fp("monsoon", 0.0), fp("ocean", 20.0), fp("tundra2", 0.0));
     assert!(difference(&tundra, &tundra2) < SAME_BELOW);
     for (a, b) in [(&sun, &ocean), (&tundra, &monsoon), (&sun, &tundra), (&monsoon, &ocean)] {
@@ -289,6 +311,11 @@ fn vivillon_patterns() {
     assert_eq!(classify(&tundra2, &learned), Some(19));
     // Ocean isn't learned: no pattern rather than the nearest one.
     assert_eq!(classify(&ocean, &learned), None);
+    let elegant = fp_at("elegant", "0.2508 0.5949 0.4180 0.6970\tEVOLVE\n");
+    let mut learned: Vec<_> = learned.into_iter().chain([(12, ocean.to_vec())]).collect();
+    assert_eq!(classify(&elegant, &learned), None);
+    learned.push((2, elegant.to_vec()));
+    assert_eq!(classify(&elegant, &learned), Some(2));
     // No Evolve label, or no bubble where it should be: nothing.
     let img = image::open(format!("{dir}/tests/fixtures/vivillon_sun.png")).unwrap().to_rgba8();
     let (w, h) = img.dimensions();

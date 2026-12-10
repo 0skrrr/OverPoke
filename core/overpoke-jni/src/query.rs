@@ -166,6 +166,10 @@ pub fn scan_screen(ocr: &str, px: Option<Pixels>, prefer: &str) -> String {
     let favorite = px.as_ref().and_then(|p| appraisal::read_favorite(p.buf, p.width, p.height, p.stride, p.pixel_stride, &lines));
     let pattern_fp = px.as_ref().and_then(|p| vivillon::fingerprint(p.buf, p.width, p.height, p.stride, p.pixel_stride, &lines));
     let hint = caught.as_ref().map(|c| c.species.as_str());
+    let prefer = Some(prefer).filter(|p| !p.is_empty());
+    let by_bars = bars.and_then(|b| detail::resolve_prefer(g, &lines, Some(b), hint, prefer));
+    let bars_rejected = bars.is_some() && by_bars.is_none();
+    let bars = bars.filter(|_| !bars_rejected);
     // An OverPoke nickname carries the ID and exact IVs (verified by its check character).
     let page_name = detail::read_page(&lines).name;
     let strict = page_name.as_deref().and_then(overpoke_core::naming::parse);
@@ -178,10 +182,9 @@ pub fn scan_screen(ocr: &str, px: Option<Pixels>, prefer: &str) -> String {
     let edited = edited.filter(|n| !bars_disagree(n.iv));
     let named = strict.or(edited);
     // Only a strictly valid name may supply IVs; an edited one is confirmed by the app first.
-    let ivs = bars.or(strict.map(|n| [n.iv.atk, n.iv.def, n.iv.sta]));
+    let name_ivs = strict.map(|n| [n.iv.atk, n.iv.def, n.iv.sta]);
     // Exact IVs should always fit CP/HP; if OCR/pixels disagree, fall back to none.
-    let prefer = Some(prefer).filter(|p| !p.is_empty());
-    let first = detail::resolve_prefer(g, &lines, ivs, hint, prefer);
+    let first = by_bars.or_else(|| detail::resolve_prefer(g, &lines, Some(name_ivs?), hint, prefer));
     // The IVs of a verified OverPoke name don't fit what was read: something on the page was
     // misread (CP, HP, stardust). Whatever is solved without them is never "exact".
     let name_ivs_rejected = first.is_none() && bars.is_none() && strict.is_some();
@@ -234,6 +237,8 @@ pub fn scan_screen(ocr: &str, px: Option<Pixels>, prefer: &str) -> String {
         "patternNamed": nickname.as_deref().filter(|_| vivillon::shows_pattern(&s.species.id)).and_then(vivillon::pattern_by_name),
         "candidates": c.len(),
         "nameIvsRejected": name_ivs_rejected,
+        "fittingIvs": name_ivs_rejected.then(|| c.iter().map(|x| [x.iv.atk, x.iv.def, x.iv.sta]).collect::<std::collections::HashSet<_>>()),
+        "barsRejected": bars_rejected,
         "ivs": c.iter().take(10).map(|x| json!({ "level": ivcalc::level_of(x.level_idx), "iv": [x.iv.atk, x.iv.def, x.iv.sta], "percent": x.iv.percent() })).collect::<Vec<_>>(),
         "minPercent": pct.iter().copied().fold(f32::MAX, f32::min),
         "maxPercent": pct.iter().copied().fold(f32::MIN, f32::max),
@@ -266,6 +271,17 @@ mod scan_tests {
         assert_eq!(v["lucky"], true);
         assert!(v["nickname"].is_string());
         assert!(v["candidates"].as_u64().unwrap() >= 1);
+    }
+
+    #[test]
+    fn wrong_name_is_told_from_the_page() {
+        let ocr = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../overpoke-core/tests/fixtures/detail_scatterbug_wrong_name.txt")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&super::scan_detail(&ocr)).unwrap();
+        assert_eq!(v["cp"], 205);
+        assert_eq!(v["nameIvsRejected"], true);
+        let fitting = v["fittingIvs"].as_array().unwrap();
+        assert!(fitting.contains(&serde_json::json!([15, 13, 12])));
+        assert!(!fitting.contains(&serde_json::json!([15, 13, 10])));
     }
 }
 

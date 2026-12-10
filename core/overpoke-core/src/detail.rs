@@ -384,6 +384,12 @@ pub fn resolve_with(gd: &'static GameData, lines: &[Line], ivs: Option<[u8; 3]>,
     resolve_prefer(gd, lines, ivs, species_hint, None)
 }
 
+fn hides_digits(cp: u32, read: u32) -> bool {
+    let (cp, read) = (cp.to_string(), read.to_string());
+    let mut rest = cp.chars();
+    read.len() < cp.len() && read.chars().all(|d| rest.any(|c| c == d))
+}
+
 /// Like [`resolve_with`], trying `prefer` (a species id) first when it's among the candidates:
 /// the species seen moments ago on this same page. During appraisal the professor hides the type
 /// row, and the caption only says "Raichu", so Raichu and Alolan Raichu can't be told apart.
@@ -423,6 +429,7 @@ pub fn resolve_prefer(gd: &'static GameData, lines: &[Line], ivs: Option<[u8; 3]
     };
     // A CP partly hidden by the Pokémon ("CP257" for 2547 behind Alolan Exeggutor's neck) fits no
     // IVs: then it's read as hidden, and HP with the stardust cost pin the IVs down.
+    let digits_read = page.cp;
     let fallback = cp > 0 && page.hp_max.is_some() && (ivs.is_some() || page.stardust_cost.is_some());
     for cp in std::iter::once(cp).chain(fallback.then_some(0)) {
     for &(factor, shadow, purified) in &factors {
@@ -445,6 +452,9 @@ pub fn resolve_prefer(gd: &'static GameData, lines: &[Line], ivs: Option<[u8; 3]
             };
             let mut candidates = ivcalc::solve(s.base, &input);
             if cp == 0 {
+                if let Some(read) = digits_read {
+                    candidates.retain(|c| hides_digits(ivcalc::cp(s.base, c.iv, c.level_idx), read));
+                }
                 // Without the CP the level stays a little open, the IVs don't: one per IV set.
                 let mut seen = std::collections::HashSet::new();
                 candidates.retain(|c| seen.insert((c.iv.atk, c.iv.def, c.iv.sta)));

@@ -60,39 +60,51 @@ fn measure_row(buf: &[u8], width: usize, row_off: usize, ps: usize, x0: usize) -
     (fill, empty)
 }
 
-/// Read one bar below its label (label box normalised 0..1). Returns the IV 0..=15.
-fn read_bar(buf: &[u8], width: usize, height: usize, stride: usize, ps: usize, label: &Line) -> Option<u8> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Bar {
+    iv: u8,
+    len: u32,
+}
+
+fn median<T: Ord + Copy>(values: &mut [T]) -> Option<T> {
+    values.sort_unstable();
+    values.get(values.len() / 2).copied()
+}
+
+/// Read one bar below its label (label box normalised 0..1).
+fn read_bar(buf: &[u8], width: usize, height: usize, stride: usize, ps: usize, label: &Line) -> Option<Bar> {
     let lh = ((label.b - label.t) * height as f32).max(4.0);
     let y_start = (label.b * height as f32) as usize;
     let y_end = ((label.b * height as f32 + 2.5 * lh) as usize).min(height - 1);
     // Bars start slightly left of the label text.
     let x0 = ((label.l * width as f32) as usize).saturating_sub(width / 40);
-    // The bar row is the one with the most bar pixels.
-    let (mut best, mut best_total) = ((0, 0), 0);
-    for y in y_start..=y_end {
-        let m = measure_row(buf, width, y * stride, ps, x0);
-        if m.0 + m.1 > best_total {
-            best_total = m.0 + m.1;
-            best = m;
-        }
-    }
     // A real bar is at least ~25% of the screen wide.
-    if (best_total as usize) < width / 4 {
-        return None;
-    }
-    Some(((best.0 as f32 / best_total as f32) * 15.0).round() as u8)
+    let rows: Vec<(u32, u32)> = (y_start..=y_end)
+        .map(|y| measure_row(buf, width, y * stride, ps, x0))
+        .filter(|(fill, empty)| (fill + empty) as usize >= width / 4)
+        .collect();
+    let mut ivs: Vec<u8> = rows.iter().map(|(f, e)| ((*f as f32 / (f + e) as f32) * 15.0).round() as u8).collect();
+    let mut lens: Vec<u32> = rows.iter().map(|(f, e)| f + e).collect();
+    Some(Bar { iv: median(&mut ivs)?, len: median(&mut lens)? })
 }
+
+const MAX_LENGTH_DIFFERENCE: f32 = 0.08;
 
 /// IVs from the three bars. `lines` are OCR lines of the same image (normalised coordinates).
 pub fn read_bars(buf: &[u8], width: usize, height: usize, stride: usize, ps: usize, lines: &[Line]) -> Option<[u8; 3]> {
     if buf.len() < height * stride || ps < 3 {
         return None;
     }
-    let find = |name: &str| lines.iter().find(|l| l.text.trim().eq_ignore_ascii_case(name));
-    let a = read_bar(buf, width, height, stride, ps, find("Attack")?)?;
-    let d = read_bar(buf, width, height, stride, ps, find("Defense")?)?;
-    let s = read_bar(buf, width, height, stride, ps, find("HP")?)?;
-    Some([a, d, s])
+    let bar = |name: &str| {
+        let label = lines.iter().find(|l| l.text.trim().eq_ignore_ascii_case(name))?;
+        read_bar(buf, width, height, stride, ps, label)
+    };
+    let bars = [bar("Attack")?, bar("Defense")?, bar("HP")?];
+    let (min, max) = (bars.iter().map(|b| b.len).min()?, bars.iter().map(|b| b.len).max()?);
+    if (max - min) as f32 > max as f32 * MAX_LENGTH_DIFFERENCE {
+        return None;
+    }
+    Some(bars.map(|b| b.iv))
 }
 
 /// "This Machamp was caught on 14/11/2026 around Březnice, Zlínský kraj, Czechia."
@@ -151,7 +163,7 @@ mod tests {
             }
         }
         let label = Line { l: 0.1, t: 0.3, r: 0.3, b: 0.55, text: "Attack".into() };
-        assert_eq!(read_bar(&buf, w, h, w * 4, 4, &label), Some(10));
+        assert_eq!(read_bar(&buf, w, h, w * 4, 4, &label).map(|b| b.iv), Some(10));
     }
 }
 

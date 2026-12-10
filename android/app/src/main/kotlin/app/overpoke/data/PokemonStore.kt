@@ -269,7 +269,10 @@ object PokemonStore {
             } else if (kept != null) {
                 // Its verified OverPoke name carries other IVs than saved: the name came from an
                 // appraisal, the saved ones from a misread page. The name's are put back.
-                val nameIv = scan.optJSONArray("namedIv")?.takeIf { scannedOid != null && !edited && it.length() == 3 }
+                val savedFit = scan.optJSONArray("fittingIvs")?.let { f ->
+                    (0 until f.length()).any { i -> f.getJSONArray(i).let { Triple(it.getInt(0), it.getInt(1), it.getInt(2)) } == kept }
+                } == true
+                val nameIv = scan.optJSONArray("namedIv")?.takeIf { scannedOid != null && !edited && !savedFit && it.length() == 3 }
                 val ownOid = db.rawQuery("SELECT oid FROM pokemon WHERE id = ?", arrayOf(id.toString())).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getInt(0) else null }
                 if (nameIv != null && ownOid == scannedOid && Triple(nameIv.getInt(0), nameIv.getInt(1), nameIv.getInt(2)) != kept) {
                     db.update("pokemon", ContentValues().apply {
